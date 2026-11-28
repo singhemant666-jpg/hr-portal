@@ -1,0 +1,938 @@
+import React, { useState } from 'react';
+import { Vacancy, Language } from '../types';
+import { translations } from '../i18n';
+import { 
+  Briefcase, 
+  Plus, 
+  MapPin, 
+  DollarSign, 
+  Award, 
+  X, 
+  Check, 
+  AlertCircle,
+  Sliders,
+  Calendar,
+  Layers,
+  Sparkles
+} from 'lucide-react';
+
+interface VacanciesViewProps {
+  vacancies: Vacancy[];
+  language: Language;
+  onCreateVacancy?: (vacancy: Partial<Vacancy>) => Promise<void> | void;
+  onUpdateVacancy?: (id: string, updates: Partial<Vacancy>) => Promise<void> | void;
+}
+
+export const VacanciesView: React.FC<VacanciesViewProps> = ({
+  vacancies,
+  language,
+  onCreateVacancy,
+  onUpdateVacancy
+}) => {
+  const t = translations[language];
+
+  // Modal States
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [selectedVacancyForRubric, setSelectedVacancyForRubric] = useState<Vacancy | null>(null);
+
+  // Create Vacancy Form State
+  const [title, setTitle] = useState('');
+  const [department, setDepartment] = useState('Physiotherapy & Rehabilitation');
+  const [location, setLocation] = useState('MPC Bandra Clinic, Mumbai');
+  const [jobType, setJobType] = useState<'Full-time' | 'Remote' | 'Hybrid'>('Full-time');
+  const [minExp, setMinExp] = useState<number>(2);
+  const [salaryRange, setSalaryRange] = useState('₹45,000 - ₹70,000 / month');
+  const [openPositions, setOpenPositions] = useState<number>(1);
+  const [requiredSkillsStr, setRequiredSkillsStr] = useState('Clinical Assessment, Patient Care, Rehabilitation Planning');
+  const [preferredSkillsStr, setPreferredSkillsStr] = useState('Manual Therapy, Dry Needling');
+  const [closingDate, setClosingDate] = useState('2026-12-31');
+  const [createError, setCreateError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Rubric Edit State
+  const [rubricResume, setRubricResume] = useState(30);
+  const [rubricTechnical, setRubricTechnical] = useState(30);
+  const [rubricProblem, setRubricProblem] = useState(20);
+  const [rubricCommunication, setRubricCommunication] = useState(10);
+  const [rubricCultural, setRubricCultural] = useState(10);
+  const [rubricError, setRubricError] = useState('');
+  const [isSavingRubric, setIsSavingRubric] = useState(false);
+
+  const openRubricModal = (v: Vacancy) => {
+    setSelectedVacancyForRubric(v);
+    const w = v.weights || {
+      resumeMatch: 0.3,
+      technicalKnowledge: 0.3,
+      problemSolving: 0.2,
+      communication: 0.1,
+      culturalFit: 0.1
+    };
+    // Normalize weights to percentage integer (0-100)
+    setRubricResume(w.resumeMatch > 1 ? Math.round(w.resumeMatch) : Math.round(w.resumeMatch * 100));
+    setRubricTechnical(w.technicalKnowledge > 1 ? Math.round(w.technicalKnowledge) : Math.round(w.technicalKnowledge * 100));
+    setRubricProblem(w.problemSolving > 1 ? Math.round(w.problemSolving) : Math.round(w.problemSolving * 100));
+    setRubricCommunication(w.communication > 1 ? Math.round(w.communication) : Math.round(w.communication * 100));
+    setRubricCultural(w.culturalFit > 1 ? Math.round(w.culturalFit) : Math.round(w.culturalFit * 100));
+    setRubricError('');
+  };
+
+  const rubricTotal = rubricResume + rubricTechnical + rubricProblem + rubricCommunication + rubricCultural;
+
+  const handleSaveRubric = async () => {
+    if (!selectedVacancyForRubric) return;
+    if (rubricTotal !== 100) {
+      setRubricError(`Weights must sum to exactly 100%. Current total: ${rubricTotal}%`);
+      return;
+    }
+    setIsSavingRubric(true);
+    try {
+      const updatedWeights = {
+        resumeMatch: rubricResume / 100,
+        technicalKnowledge: rubricTechnical / 100,
+        problemSolving: rubricProblem / 100,
+        communication: rubricCommunication / 100,
+        culturalFit: rubricCultural / 100
+      };
+      if (onUpdateVacancy) {
+        await onUpdateVacancy(selectedVacancyForRubric.id, { weights: updatedWeights });
+      }
+      setSelectedVacancyForRubric(null);
+    } catch (err: any) {
+      setRubricError(err?.message || 'Failed to update rubric weights');
+    } finally {
+      setIsSavingRubric(false);
+    }
+  };
+
+  const handleCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !salaryRange.trim()) {
+      setCreateError('Please fill in all required fields.');
+      return;
+    }
+    setIsSubmitting(true);
+    setCreateError('');
+
+    try {
+      const newId = `MPC-JOB-${String(vacancies.length + 1).padStart(2, '0')}`;
+      const reqSkills = requiredSkillsStr.split(',').map(s => s.trim()).filter(Boolean);
+      const prefSkills = preferredSkillsStr.split(',').map(s => s.trim()).filter(Boolean);
+
+      const newVacancy: Partial<Vacancy> = {
+        id: newId,
+        title: title.trim(),
+        titleHi: title.trim(),
+        department,
+        departmentHi: department,
+        location,
+        type: jobType,
+        minExperienceYears: Number(minExp) || 0,
+        salaryRange,
+        requiredSkills: reqSkills.length > 0 ? reqSkills : ['Clinical Assessment'],
+        preferredSkills: prefSkills,
+        openPositions: Number(openPositions) || 1,
+        status: 'Active',
+        createdDate: new Date().toISOString().split('T')[0],
+        closingDate: closingDate || '2026-12-31',
+        weights: {
+          resumeMatch: 0.3,
+          technicalKnowledge: 0.3,
+          problemSolving: 0.2,
+          communication: 0.1,
+          culturalFit: 0.1
+        }
+      };
+
+      if (onCreateVacancy) {
+        await onCreateVacancy(newVacancy);
+      }
+      setIsCreateModalOpen(false);
+      // Reset form
+      setTitle('');
+      setRequiredSkillsStr('Clinical Assessment, Patient Care');
+    } catch (err: any) {
+      setCreateError(err?.message || 'Failed to create vacancy');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      {/* Page Header */}
+      <div style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'flex-end',
+        borderBottom: '1px solid var(--colors-hairline)',
+        paddingBottom: '20px'
+      }}>
+        <div>
+          <div style={{ fontSize: '13px', color: 'var(--colors-accent)', fontWeight: 600, marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            Job Positions & Requisitions
+          </div>
+          <h1 style={{ fontSize: '32px', fontWeight: 650, color: 'var(--colors-ink)', margin: 0, letterSpacing: '-0.02em' }}>
+            {t.nav.vacancies}
+          </h1>
+          <p style={{ fontSize: '14px', color: 'var(--colors-text-muted)', marginTop: '6px', maxWidth: '700px' }}>
+            Manage active clinical and operational vacancies, competency requirements, salary bands, and configurable candidate scoring rubric weights.
+          </p>
+        </div>
+
+        <button 
+          onClick={() => setIsCreateModalOpen(true)}
+          style={{
+            backgroundColor: 'var(--colors-accent)',
+            color: '#ffffff',
+            border: 'none',
+            borderRadius: 'var(--rounded-full)',
+            height: '42px',
+            padding: '0 24px',
+            fontSize: '14px',
+            fontWeight: 600,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            cursor: 'pointer',
+            transition: 'opacity 0.15s ease'
+          }}
+          onMouseEnter={e => (e.currentTarget.style.opacity = '0.9')}
+          onMouseLeave={e => (e.currentTarget.style.opacity = '1')}
+        >
+          <Plus size={16} />
+          <span>Create vacancy</span>
+        </button>
+      </div>
+
+      {/* Vacancies Grid */}
+      {vacancies.length === 0 ? (
+        <div style={{
+          backgroundColor: 'var(--colors-canvas)',
+          border: '1px solid var(--colors-hairline)',
+          borderRadius: 'var(--rounded-md)',
+          padding: '64px 32px',
+          textAlign: 'center',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: '14px'
+        }}>
+          <div style={{
+            width: '64px',
+            height: '64px',
+            borderRadius: '50%',
+            backgroundColor: 'var(--colors-canvas-soft)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: 'var(--colors-accent)'
+          }}>
+            <Briefcase size={28} />
+          </div>
+          <h3 style={{ fontSize: '20px', fontWeight: 650, color: 'var(--colors-ink)', margin: 0 }}>
+            No Active Job Vacancies
+          </h3>
+          <p style={{ fontSize: '14px', color: 'var(--colors-text-muted)', margin: 0, maxWidth: '460px', lineHeight: 1.5 }}>
+            The database is clean and ready for real use. Publish your clinic's open requisitions to begin accepting candidate applications and AI rubric screening.
+          </p>
+          <button
+            onClick={() => setIsCreateModalOpen(true)}
+            style={{
+              marginTop: '12px',
+              backgroundColor: 'var(--colors-accent)',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: 'var(--rounded-full)',
+              height: '42px',
+              padding: '0 28px',
+              fontSize: '13px',
+              fontWeight: 650,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px'
+            }}
+          >
+            <Plus size={16} />
+            <span>Create First Vacancy</span>
+          </button>
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(420px, 1fr))', gap: '24px' }}>
+          {vacancies.map((vacancy) => {
+            const w = vacancy.weights || { resumeMatch: 0.3, technicalKnowledge: 0.3, problemSolving: 0.2 };
+            const pResume = Math.round((w.resumeMatch > 1 ? w.resumeMatch : w.resumeMatch * 100));
+            const pTech = Math.round((w.technicalKnowledge > 1 ? w.technicalKnowledge : w.technicalKnowledge * 100));
+            const pProblem = Math.round((w.problemSolving > 1 ? w.problemSolving : w.problemSolving * 100));
+
+            return (
+              <div 
+                key={vacancy.id} 
+                style={{
+                  backgroundColor: 'var(--colors-canvas)',
+                  border: '1px solid var(--colors-hairline)',
+                  borderRadius: 'var(--rounded-md)',
+                  padding: '28px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  transition: 'border-color 0.15s ease'
+                }}
+              >
+                <div>
+                  {/* Card Top Pill & Status */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                    <span style={{
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      color: 'var(--colors-text-muted)',
+                      backgroundColor: 'var(--colors-canvas-soft)',
+                      padding: '4px 10px',
+                      borderRadius: 'var(--rounded-full)',
+                      letterSpacing: '0.04em'
+                    }}>
+                      {vacancy.id}
+                    </span>
+                    <span style={{
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      color: vacancy.status === 'Active' ? '#198038' : '#B28600',
+                      backgroundColor: vacancy.status === 'Active' ? '#DEFBE6' : '#FEF3D6',
+                      padding: '3px 10px',
+                      borderRadius: 'var(--rounded-full)'
+                    }}>
+                      {vacancy.status}
+                    </span>
+                  </div>
+
+                  <h3 style={{ fontSize: '22px', fontWeight: 650, color: 'var(--colors-ink)', margin: '0 0 10px', lineHeight: 1.25 }}>
+                    {language === 'hi' ? vacancy.titleHi : vacancy.title}
+                  </h3>
+
+                  <div style={{ fontSize: '13px', color: 'var(--colors-text-muted)', marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <Briefcase size={15} color="var(--colors-text-muted)" />
+                      <span>{language === 'hi' ? vacancy.departmentHi : vacancy.department} · {vacancy.type}</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <MapPin size={15} color="var(--colors-text-muted)" />
+                      <span>{vacancy.location}</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <DollarSign size={15} color="var(--colors-accent)" />
+                      <span style={{ color: 'var(--colors-ink)', fontWeight: 600 }}>{vacancy.salaryRange}</span>
+                    </div>
+                  </div>
+
+                  {/* Skills */}
+                  <div style={{ marginBottom: '20px' }}>
+                    <div style={{ fontSize: '12px', color: 'var(--colors-text-muted)', fontWeight: 500, marginBottom: '8px' }}>
+                      Required skills:
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {vacancy.requiredSkills.map((s, idx) => (
+                        <span 
+                          key={idx} 
+                          style={{
+                            fontSize: '12px',
+                            color: '#0043CE',
+                            backgroundColor: '#EDF5FF',
+                            padding: '4px 12px',
+                            borderRadius: 'var(--rounded-full)',
+                            fontWeight: 500
+                          }}
+                        >
+                          {s}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Configured Rubric Weights Box */}
+                  <div style={{
+                    backgroundColor: 'var(--colors-canvas-soft)',
+                    padding: '14px 16px',
+                    borderRadius: '16px',
+                    border: '1px solid var(--colors-hairline-soft)',
+                    fontSize: '12px',
+                    marginBottom: '20px'
+                  }}>
+                    <div style={{ fontWeight: 650, color: 'var(--colors-ink)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <Award size={14} color="var(--colors-accent)" />
+                      <span>Configured Evaluation Rubric</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--colors-text-muted)', fontSize: '12px' }}>
+                      <span>Resume: <strong style={{ color: 'var(--colors-ink)' }}>{pResume}%</strong></span>
+                      <span>Technical: <strong style={{ color: 'var(--colors-ink)' }}>{pTech}%</strong></span>
+                      <span>Problem solving: <strong style={{ color: 'var(--colors-ink)' }}>{pProblem}%</strong></span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bottom Actions */}
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  paddingTop: '16px',
+                  borderTop: '1px solid var(--colors-hairline)',
+                  fontSize: '13px',
+                  color: 'var(--colors-text-muted)'
+                }}>
+                  <span>Closing: {vacancy.closingDate}</span>
+                  <button 
+                    onClick={() => openRubricModal(vacancy)}
+                    style={{
+                      backgroundColor: 'transparent',
+                      border: '1px solid var(--colors-hairline)',
+                      color: 'var(--colors-ink)',
+                      borderRadius: 'var(--rounded-full)',
+                      padding: '6px 14px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}
+                    onMouseEnter={e => { e.currentTarget.style.backgroundColor = 'var(--colors-canvas-soft)'; }}
+                    onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                  >
+                    <Sliders size={13} />
+                    <span>Configure rubric</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 1. Modal: Create Vacancy */}
+      {isCreateModalOpen && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundColor: 'rgba(0, 0, 0, 0.45)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 100,
+          backdropFilter: 'blur(3px)',
+          padding: '20px'
+        }}>
+          <div style={{
+            backgroundColor: 'var(--colors-canvas)',
+            width: '100%',
+            maxWidth: '680px',
+            borderRadius: '24px',
+            border: '1px solid var(--colors-hairline)',
+            boxShadow: '0 24px 48px rgba(0, 0, 0, 0.12)',
+            display: 'flex',
+            flexDirection: 'column',
+            maxHeight: '90vh',
+            overflow: 'hidden'
+          }}>
+            {/* Header */}
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              padding: '24px 28px',
+              borderBottom: '1px solid var(--colors-hairline)'
+            }}>
+              <div>
+                <div style={{ fontSize: '12px', color: 'var(--colors-accent)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Recruitment Master
+                </div>
+                <h2 style={{ fontSize: '20px', fontWeight: 650, color: 'var(--colors-ink)', margin: '4px 0 0' }}>
+                  Create New Job Vacancy
+                </h2>
+              </div>
+              <button 
+                onClick={() => setIsCreateModalOpen(false)}
+                style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--colors-text-muted)' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Form Body */}
+            <form onSubmit={handleCreateSubmit} style={{ padding: '28px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+              {createError && (
+                <div style={{ padding: '12px 16px', backgroundColor: '#FFF1F1', color: '#DA1E28', borderRadius: '12px', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={16} />
+                  <span>{createError}</span>
+                </div>
+              )}
+
+              {/* Title & Department */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '6px' }}>
+                    Job Title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Consulting Doctor (Pain Care)"
+                    value={title}
+                    onChange={e => setTitle(e.target.value)}
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 14px',
+                      borderRadius: '12px',
+                      border: '1px solid var(--colors-hairline)',
+                      backgroundColor: 'var(--colors-field)',
+                      fontSize: '14px',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '6px' }}>
+                    Department *
+                  </label>
+                  <select
+                    value={department}
+                    onChange={e => setDepartment(e.target.value)}
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 14px',
+                      borderRadius: '12px',
+                      border: '1px solid var(--colors-hairline)',
+                      backgroundColor: 'var(--colors-field)',
+                      fontSize: '14px',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                  >
+                    <option value="Physiotherapy & Rehabilitation">Physiotherapy & Rehabilitation</option>
+                    <option value="Clinical Consultations">Clinical Consultations</option>
+                    <option value="Operations & Front Desk">Operations & Front Desk</option>
+                    <option value="Nursing & Patient Support">Nursing & Patient Support</option>
+                    <option value="Diagnostics & Imaging">Diagnostics & Imaging</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Location & Type */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '6px' }}>
+                    Location
+                  </label>
+                  <input
+                    type="text"
+                    value={location}
+                    onChange={e => setLocation(e.target.value)}
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 14px',
+                      borderRadius: '12px',
+                      border: '1px solid var(--colors-hairline)',
+                      backgroundColor: 'var(--colors-field)',
+                      fontSize: '14px',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '6px' }}>
+                    Job Type
+                  </label>
+                  <select
+                    value={jobType}
+                    onChange={e => setJobType(e.target.value as any)}
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 14px',
+                      borderRadius: '12px',
+                      border: '1px solid var(--colors-hairline)',
+                      backgroundColor: 'var(--colors-field)',
+                      fontSize: '14px',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                  >
+                    <option value="Full-time">Full-time</option>
+                    <option value="Hybrid">Hybrid</option>
+                    <option value="Remote">Remote</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Salary & Open Positions */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '6px' }}>
+                    Salary Range *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. ₹50,000 - ₹80,000 / month"
+                    value={salaryRange}
+                    onChange={e => setSalaryRange(e.target.value)}
+                    style={{
+                      width: '100%',
+                      height: '42px',
+                      padding: '0 14px',
+                      borderRadius: '12px',
+                      border: '1px solid var(--colors-hairline)',
+                      backgroundColor: 'var(--colors-field)',
+                      fontSize: '14px',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '6px' }}>
+                    Open Positions & Min Exp (Years)
+                  </label>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input
+                      type="number"
+                      min="1"
+                      value={openPositions}
+                      onChange={e => setOpenPositions(parseInt(e.target.value, 10) || 1)}
+                      title="Open Positions"
+                      placeholder="Seats"
+                      style={{
+                        width: '50%',
+                        height: '42px',
+                        padding: '0 14px',
+                        borderRadius: '12px',
+                        border: '1px solid var(--colors-hairline)',
+                        backgroundColor: 'var(--colors-field)',
+                        fontSize: '14px',
+                        outline: 'none',
+                        boxSizing: 'border-box'
+                      }}
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      value={minExp}
+                      onChange={e => setMinExp(parseInt(e.target.value, 10) || 0)}
+                      title="Min Experience (Years)"
+                      placeholder="Min Exp (Yrs)"
+                      style={{
+                        width: '50%',
+                        height: '42px',
+                        padding: '0 14px',
+                        borderRadius: '12px',
+                        border: '1px solid var(--colors-hairline)',
+                        backgroundColor: 'var(--colors-field)',
+                        fontSize: '14px',
+                        outline: 'none',
+                        boxSizing: 'border-box'
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Skills */}
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '6px' }}>
+                  Required Competencies & Skills (comma-separated) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={requiredSkillsStr}
+                  onChange={e => setRequiredSkillsStr(e.target.value)}
+                  placeholder="e.g. Spine Mobilization, Differential Diagnosis, Patient Counselling"
+                  style={{
+                    width: '100%',
+                    height: '42px',
+                    padding: '0 14px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--colors-hairline)',
+                    backgroundColor: 'var(--colors-field)',
+                    fontSize: '14px',
+                    outline: 'none',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '6px' }}>
+                  Application Closing Date
+                </label>
+                <input
+                  type="date"
+                  value={closingDate}
+                  onChange={e => setClosingDate(e.target.value)}
+                  style={{
+                    width: '100%',
+                    height: '42px',
+                    padding: '0 14px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--colors-hairline)',
+                    backgroundColor: 'var(--colors-field)',
+                    fontSize: '14px',
+                    outline: 'none',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              {/* Footer Actions */}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '12px', paddingTop: '16px', borderTop: '1px solid var(--colors-hairline)' }}>
+                <button
+                  type="button"
+                  onClick={() => setIsCreateModalOpen(false)}
+                  style={{
+                    backgroundColor: 'transparent',
+                    border: '1px solid var(--colors-hairline)',
+                    color: 'var(--colors-ink)',
+                    borderRadius: 'var(--rounded-full)',
+                    height: '40px',
+                    padding: '0 20px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  style={{
+                    backgroundColor: 'var(--colors-accent)',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: 'var(--rounded-full)',
+                    height: '40px',
+                    padding: '0 24px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    cursor: isSubmitting ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  {isSubmitting ? 'Saving to Database...' : 'Save & Publish Vacancy'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Modal: Configure Rubric */}
+      {selectedVacancyForRubric && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundColor: 'rgba(0, 0, 0, 0.45)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 100,
+          backdropFilter: 'blur(3px)',
+          padding: '20px'
+        }}>
+          <div style={{
+            backgroundColor: 'var(--colors-canvas)',
+            width: '100%',
+            maxWidth: '560px',
+            borderRadius: '24px',
+            border: '1px solid var(--colors-hairline)',
+            boxShadow: '0 24px 48px rgba(0, 0, 0, 0.12)',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden'
+          }}>
+            {/* Header */}
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              padding: '24px 28px',
+              borderBottom: '1px solid var(--colors-hairline)'
+            }}>
+              <div>
+                <div style={{ fontSize: '12px', color: 'var(--colors-accent)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  {selectedVacancyForRubric.id} Rubric Weights
+                </div>
+                <h2 style={{ fontSize: '20px', fontWeight: 650, color: 'var(--colors-ink)', margin: '4px 0 0' }}>
+                  {selectedVacancyForRubric.title}
+                </h2>
+              </div>
+              <button 
+                onClick={() => setSelectedVacancyForRubric(null)}
+                style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--colors-text-muted)' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Rubric Sliders / Inputs */}
+            <div style={{ padding: '28px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <p style={{ fontSize: '13px', color: 'var(--colors-text-muted)', margin: 0 }}>
+                Adjust the scoring weights applied during AI screening and interview assessments. The total allocation must equal exactly 100%.
+              </p>
+
+              {rubricError && (
+                <div style={{ padding: '12px 16px', backgroundColor: '#FFF1F1', color: '#DA1E28', borderRadius: '12px', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={16} />
+                  <span>{rubricError}</span>
+                </div>
+              )}
+
+              {/* Progress Distribution Bar */}
+              <div style={{ height: '10px', borderRadius: '5px', overflow: 'hidden', display: 'flex', backgroundColor: '#eee' }}>
+                <div style={{ width: `${rubricResume}%`, backgroundColor: '#0066ff' }} title={`Resume Match: ${rubricResume}%`} />
+                <div style={{ width: `${rubricTechnical}%`, backgroundColor: '#0043ce' }} title={`Technical: ${rubricTechnical}%`} />
+                <div style={{ width: `${rubricProblem}%`, backgroundColor: '#198038' }} title={`Problem Solving: ${rubricProblem}%`} />
+                <div style={{ width: `${rubricCommunication}%`, backgroundColor: '#f1c21b' }} title={`Communication: ${rubricCommunication}%`} />
+                <div style={{ width: `${rubricCultural}%`, backgroundColor: '#a56eff' }} title={`Cultural Fit: ${rubricCultural}%`} />
+              </div>
+
+              {/* Weight Items */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)' }}>Resume Match</div>
+                    <div style={{ fontSize: '11px', color: 'var(--colors-text-muted)' }}>Keyword extraction & years of relevant experience</div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={rubricResume}
+                    onChange={e => setRubricResume(parseInt(e.target.value, 10) || 0)}
+                    style={{ width: '70px', height: '36px', textAlign: 'center', borderRadius: '8px', border: '1px solid var(--colors-hairline)', fontWeight: 600 }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)' }}>Technical / Clinical Knowledge</div>
+                    <div style={{ fontSize: '11px', color: 'var(--colors-text-muted)' }}>Role-specific clinical competencies & skills</div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={rubricTechnical}
+                    onChange={e => setRubricTechnical(parseInt(e.target.value, 10) || 0)}
+                    style={{ width: '70px', height: '36px', textAlign: 'center', borderRadius: '8px', border: '1px solid var(--colors-hairline)', fontWeight: 600 }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)' }}>Problem Solving & Patient Care</div>
+                    <div style={{ fontSize: '11px', color: 'var(--colors-text-muted)' }}>Handling complex clinical presentations & escalations</div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={rubricProblem}
+                    onChange={e => setRubricProblem(parseInt(e.target.value, 10) || 0)}
+                    style={{ width: '70px', height: '36px', textAlign: 'center', borderRadius: '8px', border: '1px solid var(--colors-hairline)', fontWeight: 600 }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)' }}>Communication & Empathy</div>
+                    <div style={{ fontSize: '11px', color: 'var(--colors-text-muted)' }}>Patient interaction & bilingual delivery</div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={rubricCommunication}
+                    onChange={e => setRubricCommunication(parseInt(e.target.value, 10) || 0)}
+                    style={{ width: '70px', height: '36px', textAlign: 'center', borderRadius: '8px', border: '1px solid var(--colors-hairline)', fontWeight: 600 }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)' }}>Cultural Fit & Teamwork</div>
+                    <div style={{ fontSize: '11px', color: 'var(--colors-text-muted)' }}>Alignment with clinic ethics and SOP compliance</div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={rubricCultural}
+                    onChange={e => setRubricCultural(parseInt(e.target.value, 10) || 0)}
+                    style={{ width: '70px', height: '36px', textAlign: 'center', borderRadius: '8px', border: '1px solid var(--colors-hairline)', fontWeight: 600 }}
+                  />
+                </div>
+              </div>
+
+              {/* Total Summary */}
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '12px 16px',
+                backgroundColor: rubricTotal === 100 ? '#DEFBE6' : '#FFF1F1',
+                borderRadius: '12px',
+                fontSize: '13px',
+                fontWeight: 650,
+                color: rubricTotal === 100 ? '#198038' : '#DA1E28'
+              }}>
+                <span>Total Weight Allocation:</span>
+                <span>{rubricTotal}% {rubricTotal === 100 ? '✓ (Valid)' : '✗ (Must equal 100%)'}</span>
+              </div>
+
+              {/* Footer Actions */}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', paddingTop: '16px', borderTop: '1px solid var(--colors-hairline)' }}>
+                <button
+                  onClick={() => setSelectedVacancyForRubric(null)}
+                  style={{
+                    backgroundColor: 'transparent',
+                    border: '1px solid var(--colors-hairline)',
+                    color: 'var(--colors-ink)',
+                    borderRadius: 'var(--rounded-full)',
+                    height: '40px',
+                    padding: '0 20px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSaveRubric}
+                  disabled={isSavingRubric || rubricTotal !== 100}
+                  style={{
+                    backgroundColor: rubricTotal === 100 ? 'var(--colors-accent)' : '#adadad',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: 'var(--rounded-full)',
+                    height: '40px',
+                    padding: '0 24px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    cursor: (isSavingRubric || rubricTotal !== 100) ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  {isSavingRubric ? 'Saving to Database...' : 'Save Rubric Weights'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

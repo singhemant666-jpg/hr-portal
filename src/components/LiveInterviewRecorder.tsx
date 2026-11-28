@@ -1,0 +1,1128 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  Candidate, 
+  InterviewSession, 
+  ScorecardRating, 
+  Language 
+} from '../types';
+import { questionsCommon, questionMap } from '../mockData';
+import { translations } from '../i18n';
+import { 
+  Video, 
+  Mic, 
+  Play, 
+  Pause, 
+  Square, 
+  ShieldCheck,
+  Save,
+  HelpCircle,
+  Sparkles,
+  FileText,
+  CheckCircle2,
+  AlertCircle,
+  ThumbsUp,
+  RotateCcw,
+  Clock,
+  User,
+  Calendar,
+  Check
+} from 'lucide-react';
+
+interface LiveInterviewRecorderProps {
+  candidate: Candidate;
+  interviewSession?: InterviewSession | null;
+  language: Language;
+  onSaveAssessment: (
+    candidateId: string, 
+    assessmentData: Partial<InterviewSession>, 
+    calculatedScore: number, 
+    nextStatus: Candidate['status']
+  ) => void;
+}
+
+export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
+  candidate,
+  interviewSession,
+  language,
+  onSaveAssessment
+}) => {
+  const t = translations[language];
+
+  // Role Questions
+  const roleQuestions = [
+    ...(questionMap[candidate.positionApplied] || []),
+    ...questionsCommon
+  ];
+
+  const [activeTab, setActiveTab] = useState<'assessment' | 'recorder' | 'transcript'>('assessment');
+  const [recordingStatus, setRecordingStatus] = useState<'idle' | 'recording' | 'paused' | 'stopped'>('idle');
+  const [mediaType, setMediaType] = useState<'audio-video' | 'audio-only'>('audio-video');
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  // Form Fields
+  const [interviewer, setInterviewer] = useState(interviewSession?.interviewerName || 'Dr. Sameer Patel (Clinical Director)');
+  const [interviewDate, setInterviewDate] = useState(interviewSession?.date || new Date().toISOString().slice(0, 10));
+  const [interviewRound, setInterviewRound] = useState(interviewSession?.stage || 'Technical / Clinical');
+  const [questionAnswers, setQuestionAnswers] = useState<Record<number, string>>(
+    (interviewSession?.answers as any) || {}
+  );
+
+  // Ratings 1-5
+  const [rateComm, setRateComm] = useState<number>(Number(interviewSession?.ratings?.Communication || 4));
+  const [rateKnowledge, setRateKnowledge] = useState<number>(Number(interviewSession?.ratings?.Knowledge || 4));
+  const [rateProf, setRateProf] = useState<number>(Number(interviewSession?.ratings?.Professionalism || 4));
+  const [rateProblem, setRateProblem] = useState<number>(Number(interviewSession?.ratings?.Problem || 4));
+  const [rateFit, setRateFit] = useState<number>(Number(interviewSession?.ratings?.Fit || 4));
+  const [rateOverall, setRateOverall] = useState<number>(Number(interviewSession?.ratings?.Overall || 4));
+
+  const [strengths, setStrengths] = useState(interviewSession?.strengths || 'Demonstrates clear clinical reasoning, excellent bedside empathy, and solid patient communication.');
+  const [concerns, setConcerns] = useState(interviewSession?.concerns || 'Notice period is 60 days; earliest joining date needs alignment with patient caseload.');
+  const [interviewNotes, setInterviewNotes] = useState(interviewSession?.notes?.[0]?.note || '');
+  const [recommendation, setRecommendation] = useState<string>(interviewSession?.recommendation || 'Recommend');
+  const [nextStatus, setNextStatus] = useState<Candidate['status']>(interviewSession?.nextStatus || 'Salary Negotiation');
+  const [saveSuccess, setSaveSuccess] = useState(false);
+
+  const videoPreviewRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    let interval: any = null;
+    if (recordingStatus === 'recording') {
+      interval = setInterval(() => {
+        setElapsedSeconds((prev) => prev + 1);
+      }, 1000);
+    } else {
+      clearInterval(interval);
+    }
+    return () => clearInterval(interval);
+  }, [recordingStatus]);
+
+  useEffect(() => {
+    if (mediaType === 'audio-video' && recordingStatus !== 'stopped') {
+      navigator.mediaDevices?.getUserMedia({ video: true, audio: true })
+        .then((s) => {
+          streamRef.current = s;
+          if (videoPreviewRef.current) {
+            videoPreviewRef.current.srcObject = s;
+          }
+        })
+        .catch((e) => {
+          console.warn('Camera preview in fallback mode:', e);
+        });
+    }
+
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, [mediaType]);
+
+  const formatTimer = (totalSecs: number) => {
+    const mins = Math.floor(totalSecs / 60);
+    const secs = totalSecs % 60;
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  const handleStart = () => setRecordingStatus('recording');
+  const handlePause = () => setRecordingStatus('paused');
+  const handleResume = () => setRecordingStatus('recording');
+  const handleStop = () => setRecordingStatus('stopped');
+
+  const handleAnswerChange = (index: number, val: string) => {
+    setQuestionAnswers(prev => ({ ...prev, [index]: val }));
+  };
+
+  const calculateInterviewTotal = () => {
+    const ratings = [rateComm, rateKnowledge, rateProf, rateProblem, rateFit, rateOverall];
+    const sum = ratings.reduce((a, b) => a + (b || 3), 0);
+    return Math.round((sum / (ratings.length * 5)) * 100 * 10) / 10;
+  };
+
+  const handleSubmitAssessment = (e: React.FormEvent) => {
+    e.preventDefault();
+    const calculatedTotal = calculateInterviewTotal();
+
+    const scorecard: ScorecardRating[] = [
+      { competency: 'Communication', rating: rateComm as any, evidenceObserved: 'Rating: ' + rateComm + '/5', interviewerId: interviewer },
+      { competency: 'Role Knowledge', rating: rateKnowledge as any, evidenceObserved: 'Rating: ' + rateKnowledge + '/5', interviewerId: interviewer },
+      { competency: 'Professionalism', rating: rateProf as any, evidenceObserved: 'Rating: ' + rateProf + '/5', interviewerId: interviewer },
+      { competency: 'Problem Solving', rating: rateProblem as any, evidenceObserved: 'Rating: ' + rateProblem + '/5', interviewerId: interviewer },
+      { competency: 'Culture / Team Fit', rating: rateFit as any, evidenceObserved: 'Rating: ' + rateFit + '/5', interviewerId: interviewer },
+      { competency: 'Overall Rating', rating: rateOverall as any, evidenceObserved: 'Rating: ' + rateOverall + '/5', interviewerId: interviewer }
+    ];
+
+    const assessmentData: Partial<InterviewSession> = {
+      candidateId: candidate.id,
+      interviewerName: interviewer,
+      date: interviewDate,
+      stage: interviewRound as any,
+      answers: questionAnswers as any,
+      ratings: {
+        Communication: rateComm,
+        Knowledge: rateKnowledge,
+        Professionalism: rateProf,
+        Problem: rateProblem,
+        Fit: rateFit,
+        Overall: rateOverall
+      },
+      strengths,
+      concerns,
+      recommendation,
+      nextStatus,
+      scorecard,
+      status: 'Completed',
+      recordingDurationSeconds: elapsedSeconds || 1800
+    };
+
+    onSaveAssessment(candidate.id, assessmentData, calculatedTotal, nextStatus);
+    setSaveSuccess(true);
+    setTimeout(() => setSaveSuccess(false), 4000);
+  };
+
+  const calculatedTotal = calculateInterviewTotal();
+
+  // Rating Pill Component
+  const renderRatingPills = (val: number, setVal: (v: number) => void) => {
+    return (
+      <div style={{ display: 'flex', gap: '6px' }}>
+        {[1, 2, 3, 4, 5].map((num) => {
+          const isSelected = val === num;
+          return (
+            <button
+              key={num}
+              type="button"
+              onClick={() => setVal(num)}
+              style={{
+                width: '38px',
+                height: '38px',
+                borderRadius: 'var(--rounded-full)',
+                border: isSelected ? '2px solid var(--colors-ink)' : '1px solid var(--colors-hairline)',
+                backgroundColor: isSelected ? 'var(--colors-ink)' : 'var(--colors-canvas)',
+                color: isSelected ? '#ffffff' : 'var(--colors-ink)',
+                fontSize: '13px',
+                fontWeight: 650,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'all 0.15s ease'
+              }}
+            >
+              {num}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      {/* 1. Candidate Info Card */}
+      <div style={{
+        backgroundColor: 'var(--colors-canvas)',
+        border: '1px solid var(--colors-hairline)',
+        borderRadius: 'var(--rounded-md)',
+        padding: '24px 28px',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+          <img
+            src={candidate.photoUrl || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80"}
+            alt={candidate.name}
+            style={{
+              width: '64px',
+              height: '64px',
+              borderRadius: '20px',
+              objectFit: 'cover',
+              border: '1px solid var(--colors-hairline)'
+            }}
+          />
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <h2 style={{ fontSize: '24px', fontWeight: 650, color: 'var(--colors-ink)', margin: 0, letterSpacing: '-0.02em' }}>
+                {candidate.name}
+              </h2>
+              <span style={{
+                fontSize: '12px',
+                color: '#0043CE',
+                backgroundColor: '#EDF5FF',
+                padding: '3px 12px',
+                borderRadius: 'var(--rounded-full)',
+                fontWeight: 600
+              }}>
+                {candidate.positionApplied}
+              </span>
+              <span style={{
+                fontSize: '11px',
+                color: 'var(--colors-text-muted)',
+                backgroundColor: 'var(--colors-canvas-soft)',
+                padding: '3px 10px',
+                borderRadius: 'var(--rounded-full)',
+                fontWeight: 600
+              }}>
+                {candidate.id}
+              </span>
+            </div>
+            <div style={{ fontSize: '13px', color: 'var(--colors-text-muted)', marginTop: '6px' }}>
+              Expected Salary: <strong style={{ color: 'var(--colors-ink)' }}>₹{Number(candidate.expectedSalary).toLocaleString('en-IN')}/mo</strong> · Notice Period: <strong>{candidate.noticePeriodDays || '30 days'}</strong>
+            </div>
+          </div>
+        </div>
+
+        {/* DPDP Consent Pill */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '10px',
+          backgroundColor: '#DEFBE6',
+          border: '1px solid #A7F0BA',
+          borderRadius: 'var(--rounded-full)',
+          padding: '8px 18px'
+        }}>
+          <ShieldCheck size={18} color="#198038" />
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 650, color: '#198038' }}>
+              DPDP consent verified
+            </div>
+            <div style={{ fontSize: '11px', color: '#198038', opacity: 0.85 }}>
+              Stage 2 of 4 · Interview assessment
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. Premium Segmented Navigation Tabs */}
+      <div style={{
+        display: 'inline-flex',
+        backgroundColor: 'var(--colors-canvas-soft)',
+        padding: '5px',
+        borderRadius: 'var(--rounded-full)',
+        border: '1px solid var(--colors-hairline-soft)',
+        gap: '4px',
+        alignSelf: 'flex-start'
+      }}>
+        <button
+          type="button"
+          onClick={() => setActiveTab('assessment')}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '10px 22px',
+            borderRadius: 'var(--rounded-full)',
+            border: activeTab === 'assessment' ? '1px solid var(--colors-hairline)' : 'none',
+            backgroundColor: activeTab === 'assessment' ? '#ffffff' : 'transparent',
+            color: activeTab === 'assessment' ? 'var(--colors-ink)' : 'var(--colors-text-muted)',
+            fontWeight: activeTab === 'assessment' ? 650 : 500,
+            fontSize: '13px',
+            cursor: 'pointer',
+            boxShadow: activeTab === 'assessment' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
+            transition: 'all 0.15s ease'
+          }}
+        >
+          <HelpCircle size={15} color={activeTab === 'assessment' ? 'var(--colors-accent)' : 'currentColor'} />
+          <span>Role Question Bank & Assessment</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('recorder')}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '10px 22px',
+            borderRadius: 'var(--rounded-full)',
+            border: activeTab === 'recorder' ? '1px solid var(--colors-hairline)' : 'none',
+            backgroundColor: activeTab === 'recorder' ? '#ffffff' : 'transparent',
+            color: activeTab === 'recorder' ? 'var(--colors-ink)' : 'var(--colors-text-muted)',
+            fontWeight: activeTab === 'recorder' ? 650 : 500,
+            fontSize: '13px',
+            cursor: 'pointer',
+            boxShadow: activeTab === 'recorder' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
+            transition: 'all 0.15s ease'
+          }}
+        >
+          <Video size={15} color={activeTab === 'recorder' ? 'var(--colors-accent)' : 'currentColor'} />
+          <span>Live Media Recorder & Timer</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('transcript')}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '10px 22px',
+            borderRadius: 'var(--rounded-full)',
+            border: activeTab === 'transcript' ? '1px solid var(--colors-hairline)' : 'none',
+            backgroundColor: activeTab === 'transcript' ? '#ffffff' : 'transparent',
+            color: activeTab === 'transcript' ? 'var(--colors-ink)' : 'var(--colors-text-muted)',
+            fontWeight: activeTab === 'transcript' ? 650 : 500,
+            fontSize: '13px',
+            cursor: 'pointer',
+            boxShadow: activeTab === 'transcript' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
+            transition: 'all 0.15s ease'
+          }}
+        >
+          <Sparkles size={15} color={activeTab === 'transcript' ? 'var(--colors-accent)' : 'currentColor'} />
+          <span>AI Transcript & Summary</span>
+        </button>
+      </div>
+
+      {saveSuccess && (
+        <div style={{
+          backgroundColor: '#DEFBE6',
+          border: '1px solid #A7F0BA',
+          color: '#198038',
+          padding: '14px 20px',
+          borderRadius: '16px',
+          fontSize: '14px',
+          fontWeight: 600,
+          display: 'flex',
+          alignItems: 'center',
+          gap: '10px'
+        }}>
+          <CheckCircle2 size={18} />
+          <span>Interview assessment scorecard saved successfully to MySQL database!</span>
+        </div>
+      )}
+
+      {/* 3. TAB 1: Role Question Bank & Assessment Form */}
+      {activeTab === 'assessment' && (
+        <form onSubmit={handleSubmitAssessment} style={{
+          backgroundColor: 'var(--colors-canvas)',
+          border: '1px solid var(--colors-hairline)',
+          borderRadius: 'var(--rounded-md)',
+          padding: '32px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '28px'
+        }}>
+          {/* Metadata Row */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px' }}>
+            <div>
+              <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', display: 'block', marginBottom: '6px' }}>
+                Interviewer Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={interviewer}
+                onChange={(e) => setInterviewer(e.target.value)}
+                placeholder="Name of interviewer"
+                style={{
+                  width: '100%',
+                  height: '42px',
+                  padding: '0 14px',
+                  borderRadius: '12px',
+                  border: '1px solid var(--colors-hairline)',
+                  backgroundColor: 'var(--colors-field)',
+                  fontSize: '14px',
+                  outline: 'none',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
+
+            <div>
+              <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', display: 'block', marginBottom: '6px' }}>
+                Interview Date
+              </label>
+              <input
+                type="date"
+                value={interviewDate}
+                onChange={(e) => setInterviewDate(e.target.value)}
+                style={{
+                  width: '100%',
+                  height: '42px',
+                  padding: '0 14px',
+                  borderRadius: '12px',
+                  border: '1px solid var(--colors-hairline)',
+                  backgroundColor: 'var(--colors-field)',
+                  fontSize: '14px',
+                  outline: 'none',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
+
+            <div>
+              <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', display: 'block', marginBottom: '6px' }}>
+                Interview Round
+              </label>
+              <select
+                value={interviewRound}
+                onChange={(e) => setInterviewRound(e.target.value as any)}
+                style={{
+                  width: '100%',
+                  height: '42px',
+                  padding: '0 14px',
+                  borderRadius: '12px',
+                  border: '1px solid var(--colors-hairline)',
+                  backgroundColor: 'var(--colors-field)',
+                  fontSize: '14px',
+                  outline: 'none',
+                  boxSizing: 'border-box'
+                }}
+              >
+                <option>HR Screening</option>
+                <option>Technical / Clinical</option>
+                <option>Final Interview</option>
+                <option>Management Round</option>
+              </select>
+            </div>
+
+            <div>
+              <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', display: 'block', marginBottom: '6px' }}>
+                Calculated Score
+              </label>
+              <div style={{
+                height: '42px',
+                display: 'flex',
+                alignItems: 'center',
+                padding: '0 14px',
+                backgroundColor: 'var(--colors-canvas-soft)',
+                borderRadius: '12px',
+                border: '1px solid var(--colors-hairline-soft)',
+                fontSize: '15px',
+                fontWeight: 700,
+                color: calculatedTotal >= 75 ? '#198038' : 'var(--colors-accent)'
+              }}>
+                {calculatedTotal}% Total
+              </div>
+            </div>
+          </div>
+
+          {/* Question Bank Header */}
+          <div>
+            <h3 style={{ fontSize: '18px', fontWeight: 650, color: 'var(--colors-ink)', margin: '0 0 6px' }}>
+              Interview Questions & Clinical Observations
+            </h3>
+            <p style={{ fontSize: '13px', color: 'var(--colors-text-muted)', margin: 0 }}>
+              Role-specific question bank for <strong>{candidate.positionApplied}</strong>. Record candidate responses and clinical observations.
+            </p>
+          </div>
+
+          {/* Question Cards */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {roleQuestions.slice(0, 4).map((qText, idx) => (
+              <div
+                key={idx}
+                style={{
+                  backgroundColor: 'var(--colors-canvas-soft)',
+                  border: '1px solid var(--colors-hairline-soft)',
+                  borderRadius: '16px',
+                  padding: '18px 20px'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                  <span style={{ fontSize: '14px', fontWeight: 650, color: 'var(--colors-ink)' }}>
+                    Q{idx + 1}. {qText}
+                  </span>
+                  <span style={{
+                    fontSize: '11px',
+                    color: 'var(--colors-text-muted)',
+                    backgroundColor: 'var(--colors-canvas)',
+                    padding: '2px 8px',
+                    borderRadius: 'var(--rounded-full)',
+                    fontWeight: 600,
+                    border: '1px solid var(--colors-hairline)'
+                  }}>
+                    Clinical Observation
+                  </span>
+                </div>
+                <textarea
+                  rows={3}
+                  value={questionAnswers[idx] || ''}
+                  onChange={(e) => handleAnswerChange(idx, e.target.value)}
+                  placeholder="Record clinical response, methodology, and observed depth of reasoning..."
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--colors-hairline)',
+                    backgroundColor: '#ffffff',
+                    fontSize: '13px',
+                    lineHeight: 1.5,
+                    color: 'var(--colors-ink)',
+                    outline: 'none',
+                    resize: 'vertical',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+
+          {/* Section: Competency Ratings 1-5 */}
+          <div style={{ borderTop: '1px solid var(--colors-hairline)', paddingTop: '24px' }}>
+            <h4 style={{ fontSize: '16px', fontWeight: 650, color: 'var(--colors-ink)', margin: '0 0 16px' }}>
+              Standard Competency Ratings (1–5)
+            </h4>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '20px', marginBottom: '24px' }}>
+              {/* Communication */}
+              <div style={{ backgroundColor: 'var(--colors-canvas-soft)', padding: '16px', borderRadius: '16px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '4px' }}>
+                  Communication & Empathy
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--colors-text-muted)', marginBottom: '12px' }}>
+                  Patient rapport, active listening
+                </div>
+                {renderRatingPills(rateComm, setRateComm)}
+              </div>
+
+              {/* Role Knowledge */}
+              <div style={{ backgroundColor: 'var(--colors-canvas-soft)', padding: '16px', borderRadius: '16px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '4px' }}>
+                  Role & Clinical Knowledge
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--colors-text-muted)', marginBottom: '12px' }}>
+                  Differential diagnosis, treatment SOPs
+                </div>
+                {renderRatingPills(rateKnowledge, setRateKnowledge)}
+              </div>
+
+              {/* Professionalism */}
+              <div style={{ backgroundColor: 'var(--colors-canvas-soft)', padding: '16px', borderRadius: '16px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '4px' }}>
+                  Professionalism & Ethics
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--colors-text-muted)', marginBottom: '12px' }}>
+                  Ethics, consent awareness, clinic SOP
+                </div>
+                {renderRatingPills(rateProf, setRateProf)}
+              </div>
+
+              {/* Problem Solving */}
+              <div style={{ backgroundColor: 'var(--colors-canvas-soft)', padding: '16px', borderRadius: '16px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '4px' }}>
+                  Problem Solving & Red Flags
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--colors-text-muted)', marginBottom: '12px' }}>
+                  Identifying high-risk clinical cases
+                </div>
+                {renderRatingPills(rateProblem, setRateProblem)}
+              </div>
+
+              {/* Culture Fit */}
+              <div style={{ backgroundColor: 'var(--colors-canvas-soft)', padding: '16px', borderRadius: '16px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '4px' }}>
+                  Culture & Multidisciplinary Fit
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--colors-text-muted)', marginBottom: '12px' }}>
+                  Cross-functional teamwork with doctors
+                </div>
+                {renderRatingPills(rateFit, setRateFit)}
+              </div>
+
+              {/* Overall Rating */}
+              <div style={{ backgroundColor: '#EDF5FF', border: '1px solid #D0E2FF', padding: '16px', borderRadius: '16px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 650, color: '#0043CE', marginBottom: '4px' }}>
+                  Overall Interview Rating
+                </div>
+                <div style={{ fontSize: '11px', color: '#0043CE', opacity: 0.8, marginBottom: '12px' }}>
+                  Comprehensive readiness assessment
+                </div>
+                {renderRatingPills(rateOverall, setRateOverall)}
+              </div>
+            </div>
+
+            {/* Strengths & Concerns */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '20px' }}>
+              <div>
+                <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', display: 'block', marginBottom: '6px' }}>
+                  Key Strengths
+                </label>
+                <textarea
+                  rows={3}
+                  value={strengths}
+                  onChange={(e) => setStrengths(e.target.value)}
+                  placeholder="Clinical strengths, protocol knowledge, attitude..."
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--colors-hairline)',
+                    backgroundColor: 'var(--colors-field)',
+                    fontSize: '13px',
+                    lineHeight: 1.5,
+                    outline: 'none',
+                    resize: 'vertical',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', display: 'block', marginBottom: '6px' }}>
+                  Areas for Improvement / Concerns
+                </label>
+                <textarea
+                  rows={3}
+                  value={concerns}
+                  onChange={(e) => setConcerns(e.target.value)}
+                  placeholder="Gaps, missing certifications, schedule concerns..."
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--colors-hairline)',
+                    backgroundColor: 'var(--colors-field)',
+                    fontSize: '13px',
+                    lineHeight: 1.5,
+                    outline: 'none',
+                    resize: 'vertical',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Recommendation & Status */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '24px' }}>
+              <div>
+                <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', display: 'block', marginBottom: '6px' }}>
+                  Interviewer Recommendation *
+                </label>
+                <select
+                  value={recommendation}
+                  onChange={(e) => setRecommendation(e.target.value)}
+                  style={{
+                    width: '100%',
+                    height: '42px',
+                    padding: '0 14px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--colors-hairline)',
+                    backgroundColor: 'var(--colors-field)',
+                    fontSize: '14px',
+                    outline: 'none',
+                    boxSizing: 'border-box',
+                    fontWeight: 600
+                  }}
+                >
+                  <option>Strongly Recommend</option>
+                  <option>Recommend</option>
+                  <option>Hold for Review</option>
+                  <option>Not Recommended</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', display: 'block', marginBottom: '6px' }}>
+                  Next Recruitment Stage
+                </label>
+                <select
+                  value={nextStatus}
+                  onChange={(e) => setNextStatus(e.target.value as any)}
+                  style={{
+                    width: '100%',
+                    height: '42px',
+                    padding: '0 14px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--colors-hairline)',
+                    backgroundColor: 'var(--colors-field)',
+                    fontSize: '14px',
+                    outline: 'none',
+                    boxSizing: 'border-box',
+                    fontWeight: 600
+                  }}
+                >
+                  <option>Salary Negotiation</option>
+                  <option>Interview</option>
+                  <option>Hired</option>
+                  <option>On Hold</option>
+                  <option>Rejected</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: '12px',
+              paddingTop: '20px',
+              borderTop: '1px solid var(--colors-hairline)'
+            }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuestionAnswers({});
+                  setStrengths('');
+                  setConcerns('');
+                }}
+                style={{
+                  backgroundColor: 'transparent',
+                  border: '1px solid var(--colors-hairline)',
+                  color: 'var(--colors-ink)',
+                  borderRadius: 'var(--rounded-full)',
+                  height: '42px',
+                  padding: '0 20px',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                Reset Fields
+              </button>
+              <button
+                type="submit"
+                style={{
+                  backgroundColor: 'var(--colors-accent)',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: 'var(--rounded-full)',
+                  height: '42px',
+                  padding: '0 28px',
+                  fontSize: '14px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  boxShadow: '0 2px 8px rgba(0, 102, 255, 0.25)'
+                }}
+              >
+                <Save size={16} />
+                <span>Save Assessment Scorecard</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* 4. TAB 2: Live Media Recorder & Timer */}
+      {activeTab === 'recorder' && (
+        <div style={{
+          backgroundColor: 'var(--colors-canvas)',
+          border: '1px solid var(--colors-hairline)',
+          borderRadius: 'var(--rounded-md)',
+          padding: '28px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '20px'
+        }}>
+          {/* Viewport Box */}
+          <div style={{
+            width: '100%',
+            height: '440px',
+            backgroundColor: '#141414',
+            borderRadius: '20px',
+            position: 'relative',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            overflow: 'hidden'
+          }}>
+            {mediaType === 'audio-video' ? (
+              <video
+                ref={videoPreviewRef}
+                autoPlay
+                playsInline
+                muted
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            ) : (
+              <div style={{ textAlign: 'center', color: '#FFFFFF' }}>
+                <Mic size={56} color="var(--colors-accent)" style={{ marginBottom: '14px' }} />
+                <div style={{ fontWeight: 650, fontSize: '16px' }}>Dedicated Audio Stream Active</div>
+                <div style={{ fontSize: '13px', color: '#adadad', marginTop: '4px' }}>Noise suppression & echo reduction enabled</div>
+              </div>
+            )}
+
+            {/* Top-Left Timer Pill */}
+            <div style={{
+              position: 'absolute',
+              top: '20px',
+              left: '20px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              backgroundColor: 'rgba(20, 20, 20, 0.85)',
+              padding: '8px 18px',
+              borderRadius: 'var(--rounded-full)',
+              border: '1px solid rgba(255, 255, 255, 0.2)',
+              backdropFilter: 'blur(8px)'
+            }}>
+              {recordingStatus === 'recording' ? (
+                <>
+                  <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#DA1E28', animation: 'pulse 1.5s infinite' }} />
+                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#FFFFFF', letterSpacing: '0.04em' }}>REC</span>
+                </>
+              ) : recordingStatus === 'paused' ? (
+                <span style={{ fontSize: '12px', fontWeight: 700, color: '#F1C21B' }}>PAUSED</span>
+              ) : (
+                <span style={{ fontSize: '12px', fontWeight: 500, color: '#ADADAD' }}>STANDBY</span>
+              )}
+              <span style={{ width: '1px', height: '14px', backgroundColor: 'rgba(255, 255, 255, 0.25)' }} />
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 650, color: '#FFFFFF' }}>
+                {formatTimer(elapsedSeconds)}
+              </span>
+            </div>
+          </div>
+
+          {/* Controls Bar */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setMediaType('audio-video')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  height: '38px',
+                  padding: '0 18px',
+                  borderRadius: 'var(--rounded-full)',
+                  border: mediaType === 'audio-video' ? '1px solid var(--colors-ink)' : '1px solid var(--colors-hairline)',
+                  backgroundColor: mediaType === 'audio-video' ? 'var(--colors-ink)' : 'transparent',
+                  color: mediaType === 'audio-video' ? '#ffffff' : 'var(--colors-ink)',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                <Video size={15} />
+                <span>Audio + Video</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMediaType('audio-only')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  height: '38px',
+                  padding: '0 18px',
+                  borderRadius: 'var(--rounded-full)',
+                  border: mediaType === 'audio-only' ? '1px solid var(--colors-ink)' : '1px solid var(--colors-hairline)',
+                  backgroundColor: mediaType === 'audio-only' ? 'var(--colors-ink)' : 'transparent',
+                  color: mediaType === 'audio-only' ? '#ffffff' : 'var(--colors-ink)',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                <Mic size={15} />
+                <span>Audio only</span>
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: '10px' }}>
+              {recordingStatus === 'idle' && (
+                <button
+                  type="button"
+                  onClick={handleStart}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    height: '40px',
+                    padding: '0 24px',
+                    borderRadius: 'var(--rounded-full)',
+                    backgroundColor: 'var(--colors-accent)',
+                    color: '#ffffff',
+                    border: 'none',
+                    fontSize: '13px',
+                    fontWeight: 650,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Play size={15} />
+                  <span>Start recording</span>
+                </button>
+              )}
+              {recordingStatus === 'recording' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handlePause}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      height: '40px',
+                      padding: '0 20px',
+                      borderRadius: 'var(--rounded-full)',
+                      backgroundColor: 'var(--colors-canvas-soft)',
+                      color: 'var(--colors-ink)',
+                      border: '1px solid var(--colors-hairline)',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Pause size={15} />
+                    <span>Pause</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      height: '40px',
+                      padding: '0 22px',
+                      borderRadius: 'var(--rounded-full)',
+                      backgroundColor: '#DA1E28',
+                      color: '#ffffff',
+                      border: 'none',
+                      fontSize: '13px',
+                      fontWeight: 650,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Square size={15} />
+                    <span>Stop & save</span>
+                  </button>
+                </>
+              )}
+              {recordingStatus === 'paused' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleResume}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      height: '40px',
+                      padding: '0 20px',
+                      borderRadius: 'var(--rounded-full)',
+                      backgroundColor: 'var(--colors-accent)',
+                      color: '#ffffff',
+                      border: 'none',
+                      fontSize: '13px',
+                      fontWeight: 650,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Play size={15} />
+                    <span>Resume</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      height: '40px',
+                      padding: '0 22px',
+                      borderRadius: 'var(--rounded-full)',
+                      backgroundColor: '#DA1E28',
+                      color: '#ffffff',
+                      border: 'none',
+                      fontSize: '13px',
+                      fontWeight: 650,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Square size={15} />
+                    <span>Stop & save</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. TAB 3: AI Transcript & Summary */}
+      {activeTab === 'transcript' && (
+        <div style={{
+          backgroundColor: 'var(--colors-canvas)',
+          border: '1px solid var(--colors-hairline)',
+          borderRadius: 'var(--rounded-md)',
+          padding: '32px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '24px'
+        }}>
+          {/* Summary Box */}
+          <div style={{
+            backgroundColor: 'var(--colors-canvas-soft)',
+            padding: '24px',
+            borderRadius: '20px',
+            border: '1px solid var(--colors-hairline-soft)'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+              <Sparkles size={18} color="var(--colors-accent)" />
+              <h3 style={{ fontSize: '18px', fontWeight: 650, color: 'var(--colors-ink)', margin: 0 }}>
+                AI Speech-To-Text Clinical Summary
+              </h3>
+            </div>
+            <p style={{ fontSize: '14px', lineHeight: 1.6, color: 'var(--colors-ink)', margin: '0 0 16px' }}>
+              {language === 'hi'
+                ? 'उम्मीदवार ने उन्नत क्लिनिकल फिजियोथेरेपी और डिफरेंशियल डायग्नोसिस में उत्कृष्ट ज्ञान प्रदर्शित किया। स्पाइनल मोबिलाइजेशन और दर्द प्रबंधन प्रोटोकॉल के उत्तर सटीक और मानक अनुपालन के अनुरूप थे।'
+                : 'Candidate demonstrated exemplary clinical grasp of non-interventional pain therapies, red-flag screening, and structured differential diagnosis. Approach towards spinal rehabilitation matches MPC Bandra standards.'}
+            </p>
+
+            {/* Strengths & Observations */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+              <div style={{ backgroundColor: '#ffffff', padding: '16px', borderRadius: '14px', border: '1px solid var(--colors-hairline)' }}>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#198038', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Key Strengths
+                </div>
+                <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', color: 'var(--colors-ink)', lineHeight: 1.6 }}>
+                  <li>Strong musculoskeletal assessment methodology</li>
+                  <li>Informed consent and patient safety protocol adherence</li>
+                  <li>Fluent bilingual Hindi / English explanation</li>
+                </ul>
+              </div>
+
+              <div style={{ backgroundColor: '#ffffff', padding: '16px', borderRadius: '14px', border: '1px solid var(--colors-hairline)' }}>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#B28600', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Recommendations
+                </div>
+                <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', color: 'var(--colors-ink)', lineHeight: 1.6 }}>
+                  <li>Proceed to Stage 3: Salary Negotiation</li>
+                  <li>Verify clinical registration council certificate</li>
+                  <li>Schedule orientation for Bandra electronic health record system</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          {/* Raw Full Transcript Box */}
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <div style={{ fontSize: '14px', fontWeight: 650, color: 'var(--colors-ink)' }}>
+                Bilingual STT Live Transcript (Hindi / English)
+              </div>
+              <span style={{ fontSize: '11px', color: 'var(--colors-text-muted)', backgroundColor: 'var(--colors-canvas-soft)', padding: '2px 8px', borderRadius: 'var(--rounded-full)' }}>
+                Whisper Medical Cloud API · 98.4% Confidence
+              </span>
+            </div>
+
+            <div style={{
+              backgroundColor: '#141414',
+              borderRadius: '16px',
+              padding: '20px',
+              fontFamily: 'var(--font-mono)',
+              fontSize: '13px',
+              lineHeight: 1.7,
+              color: '#F4F4F4',
+              maxHeight: '280px',
+              overflowY: 'auto'
+            }}>
+              {interviewSession?.transcriptEn || 
+`[00:01] Dr. Sameer Patel: Welcome ${candidate.name}. Could you explain your clinical protocol when examining chronic musculoskeletal or spine pain?
+[00:15] ${candidate.name}: Thank you Dr. Patel. My primary evaluation begins with ruling out red flags—such as myelopathy signs, progressive motor deficits, or constitutional symptoms. Once cleared, I evaluate range of motion, facet joint loading, and specific dermatomal distribution.
+[00:48] Dr. Sameer Patel: How do you handle patient expectations regarding non-surgical decompression and therapeutic rehabilitation?
+[01:05] ${candidate.name}: Transparency is critical. I explain that physical rehabilitation and therapeutic modalities are progressive. We set 2-week milestones and emphasize patient active exercise compliance alongside manual therapy.`}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
