@@ -46,9 +46,28 @@ import { translations } from './i18n';
 import { Search, Plus, ArrowRight, Users, Video, FileSearch } from 'lucide-react';
 
 export const App: React.FC = () => {
-  const [currentRole, setCurrentRole] = useState<UserRole>('hr_manager');
-  const [language, setLanguage] = useState<Language>('en');
-  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const validTabs: ActiveTab[] = [
+    'dashboard', 'candidates', 'registration', 'interviews', 'salary',
+    'onboarding', 'resignation', 'employeeBank', 'vacancies',
+    'resumeScreening', 'comparison', 'offers', 'analytics', 'audit'
+  ];
+
+  const [currentRole, setCurrentRole] = useState<UserRole>(() => {
+    if (typeof window === 'undefined') return 'hr_manager';
+    return (localStorage.getItem('mpc_current_role') as UserRole) || 'hr_manager';
+  });
+  const [language, setLanguage] = useState<Language>(() => {
+    if (typeof window === 'undefined') return 'en';
+    return (localStorage.getItem('mpc_language') as Language) || 'en';
+  });
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    if (typeof window === 'undefined') return 'dashboard';
+    const hashTab = window.location.hash.replace('#', '') as ActiveTab;
+    if (validTabs.includes(hashTab)) return hashTab;
+    const savedTab = localStorage.getItem('mpc_active_tab') as ActiveTab;
+    if (validTabs.includes(savedTab)) return savedTab;
+    return 'dashboard';
+  });
 
   const [candidates, setCandidates] = useState<Candidate[]>(mockCandidates);
   const [vacancies, setVacancies] = useState<Vacancy[]>(mockVacancies);
@@ -77,6 +96,10 @@ export const App: React.FC = () => {
       setIsPublicRegistration(
         path.includes('/register') || path.includes('/apply') || search.includes('register') || hash === '#register'
       );
+      const rawHashTab = window.location.hash.replace('#', '') as ActiveTab;
+      if (validTabs.includes(rawHashTab)) {
+        setActiveTab(rawHashTab);
+      }
     };
 
     window.addEventListener('popstate', handleLocationChange);
@@ -87,10 +110,28 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Sync API role whenever role changes
+  // Persist active tab in URL hash & localStorage so page refresh stays on current page
+  useEffect(() => {
+    if (typeof window === 'undefined' || isPublicRegistration) return;
+    localStorage.setItem('mpc_active_tab', activeTab);
+    if (window.location.hash !== `#${activeTab}`) {
+      window.history.replaceState(null, '', `#${activeTab}`);
+    }
+  }, [activeTab, isPublicRegistration]);
+
+  // Sync API role & language whenever they change
   useEffect(() => {
     api.setRole(currentRole);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('mpc_current_role', currentRole);
+    }
   }, [currentRole]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('mpc_language', language);
+    }
+  }, [language]);
 
   const loadEmployeeBank = async () => {
     try {
@@ -162,8 +203,30 @@ export const App: React.FC = () => {
   const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
   const [targetOfferCandidate, setTargetOfferCandidate] = useState<Candidate | null>(null);
 
-  const [activeInterviewCandidateId, setActiveInterviewCandidateId] = useState<string>(candidates[0]?.id || '');
-  const [activeResumeCandidateId, setActiveResumeCandidateId] = useState<string>(candidates[0]?.id || '');
+  const [activeInterviewCandidateId, setActiveInterviewCandidateId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('mpc_active_interview_cand') || candidates[0]?.id || '';
+    }
+    return candidates[0]?.id || '';
+  });
+  const [activeResumeCandidateId, setActiveResumeCandidateId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('mpc_active_resume_cand') || candidates[0]?.id || '';
+    }
+    return candidates[0]?.id || '';
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && activeInterviewCandidateId) {
+      localStorage.setItem('mpc_active_interview_cand', activeInterviewCandidateId);
+    }
+  }, [activeInterviewCandidateId]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && activeResumeCandidateId) {
+      localStorage.setItem('mpc_active_resume_cand', activeResumeCandidateId);
+    }
+  }, [activeResumeCandidateId]);
 
   const t = translations[language];
   const [candidateSearch, setCandidateSearch] = useState('');

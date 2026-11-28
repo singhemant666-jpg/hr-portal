@@ -162,6 +162,26 @@ class ApiClient {
     });
   }
 
+  public async generateInterviewQuestions(params: {
+    candidateId?: string;
+    role: string;
+    interviewRound?: string;
+    experienceYears?: number;
+    education?: string;
+    skills?: string[];
+    jobDescription?: string;
+    force?: boolean;
+  }): Promise<{
+    success: boolean;
+    questions: { question: string; focusArea: string }[];
+    engine: string;
+  }> {
+    return this.request('/interviews/generate-questions', {
+      method: 'POST',
+      body: JSON.stringify(params)
+    });
+  }
+
   // Salary Negotiation
   public async getSalaryRecord(candidateId: string): Promise<SalaryRecord | null> {
     return this.request(`/salary/${candidateId}`);

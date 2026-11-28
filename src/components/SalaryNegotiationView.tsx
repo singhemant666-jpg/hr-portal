@@ -14,9 +14,19 @@ export const SalaryNegotiationView: React.FC<SalaryNegotiationViewProps> = ({
   language,
   onSaveSalary
 }) => {
-  const [selectedCandidateId, setSelectedCandidateId] = useState<string>(
-    candidates.find(c => c.status === 'Salary Negotiation')?.id || candidates[0]?.id || ''
-  );
+  const [selectedCandidateId, setSelectedCandidateId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('mpc_salary_cand');
+      if (saved) return saved;
+    }
+    return candidates.find(c => c.status === 'Salary Negotiation')?.id || candidates[0]?.id || '';
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && selectedCandidateId) {
+      localStorage.setItem('mpc_salary_cand', selectedCandidateId);
+    }
+  }, [selectedCandidateId]);
 
   const selectedCandidate = candidates.find(c => c.id === selectedCandidateId) || candidates[0];
 

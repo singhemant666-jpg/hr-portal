@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { questionsCommon, questionMap } from '../mockData';
 import { translations } from '../i18n';
+import { api } from '../api/client';
 import { 
   Video, 
   Mic, 
@@ -26,7 +27,8 @@ import {
   Clock,
   User,
   Calendar,
-  Check
+  Check,
+  RefreshCw
 } from 'lucide-react';
 
 interface LiveInterviewRecorderProps {
@@ -69,6 +71,41 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
   const [questionAnswers, setQuestionAnswers] = useState<Record<number, string>>(
     (interviewSession?.answers as any) || {}
   );
+
+  // Dynamic AI Interview Questions
+  const [aiQuestions, setAiQuestions] = useState<{ question: string; focusArea: string }[]>(() =>
+    roleQuestions.slice(0, 5).map(q => ({ question: q, focusArea: 'Role Observation' }))
+  );
+  const [isGeneratingQuestions, setIsGeneratingQuestions] = useState(false);
+  const [questionsEngine, setQuestionsEngine] = useState<string>('');
+
+  const fetchAiQuestions = async (force = false) => {
+    setIsGeneratingQuestions(true);
+    try {
+      const res = await api.generateInterviewQuestions({
+        candidateId: candidate.id,
+        role: candidate.positionApplied,
+        interviewRound,
+        experienceYears: candidate.experienceYears,
+        education: candidate.education,
+        skills: candidate.skills,
+        jobDescription: vacancy?.jobDescription,
+        force
+      });
+      if (res.questions && res.questions.length > 0) {
+        setAiQuestions(res.questions);
+        setQuestionsEngine(res.engine || 'AI');
+      }
+    } catch (err) {
+      console.warn('[LiveInterview] AI questions fallback:', err);
+    } finally {
+      setIsGeneratingQuestions(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchAiQuestions(false);
+  }, [candidate.id, candidate.positionApplied, interviewRound]);
 
   // Ratings 1-5 (0 = not yet rated)
   const [rateComm, setRateComm] = useState<number>(Number(interviewSession?.ratings?.Communication || 0));
@@ -527,18 +564,66 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
           </div>
 
           {/* Question Bank Header */}
-          <div>
-            <h3 style={{ fontSize: '18px', fontWeight: 650, color: 'var(--colors-ink)', margin: '0 0 6px' }}>
-              Interview Questions & Clinical Observations
-            </h3>
-            <p style={{ fontSize: '13px', color: 'var(--colors-text-muted)', margin: 0 }}>
-              Role-specific question bank for <strong>{candidate.positionApplied}</strong>. Record candidate responses and clinical observations.
-            </p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 650, color: 'var(--colors-ink)', margin: 0 }}>
+                  Interview Questions & Observations
+                </h3>
+                {questionsEngine && (
+                  <span style={{
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    color: '#0043CE',
+                    backgroundColor: '#EDF5FF',
+                    padding: '2px 10px',
+                    borderRadius: 'var(--rounded-full)',
+                    border: '1px solid #D0E2FF'
+                  }}>
+                    {questionsEngine}
+                  </span>
+                )}
+              </div>
+              <p style={{ fontSize: '13px', color: 'var(--colors-text-muted)', margin: '4px 0 0' }}>
+                AI-tailored questions for <strong>{candidate.positionApplied}</strong> ({interviewRound}). Record candidate responses below.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => fetchAiQuestions(true)}
+              disabled={isGeneratingQuestions}
+              style={{
+                backgroundColor: '#EDF5FF',
+                border: '1px solid #D0E2FF',
+                color: '#0043CE',
+                borderRadius: 'var(--rounded-full)',
+                padding: '7px 14px',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: isGeneratingQuestions ? 'wait' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}
+            >
+              {isGeneratingQuestions ? (
+                <>
+                  <RefreshCw size={13} className="spin-animate" />
+                  <span>Generating AI Questions...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles size={13} />
+                  <span>Regenerate with AI</span>
+                </>
+              )}
+            </button>
           </div>
 
           {/* Question Cards */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {roleQuestions.slice(0, 4).map((qText, idx) => (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', opacity: isGeneratingQuestions ? 0.65 : 1, transition: 'opacity 0.15s ease' }}>
+            {aiQuestions.map((qItem, idx) => (
               <div
                 key={idx}
                 style={{
@@ -548,9 +633,9 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
                   padding: '18px 20px'
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                  <span style={{ fontSize: '14px', fontWeight: 650, color: 'var(--colors-ink)' }}>
-                    Q{idx + 1}. {qText}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '10px' }}>
+                  <span style={{ fontSize: '14px', fontWeight: 650, color: 'var(--colors-ink)', lineHeight: 1.4 }}>
+                    Q{idx + 1}. {qItem.question}
                   </span>
                   <span style={{
                     fontSize: '11px',
@@ -559,16 +644,17 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
                     padding: '2px 8px',
                     borderRadius: 'var(--rounded-full)',
                     fontWeight: 600,
-                    border: '1px solid var(--colors-hairline)'
+                    border: '1px solid var(--colors-hairline)',
+                    whiteSpace: 'nowrap'
                   }}>
-                    Clinical Observation
+                    {qItem.focusArea}
                   </span>
                 </div>
                 <textarea
                   rows={3}
                   value={questionAnswers[idx] || ''}
                   onChange={(e) => handleAnswerChange(idx, e.target.value)}
-                  placeholder="Record clinical response, methodology, and observed depth of reasoning..."
+                  placeholder="Record candidate response, methodology, and observed depth of reasoning..."
                   style={{
                     width: '100%',
                     padding: '12px 14px',

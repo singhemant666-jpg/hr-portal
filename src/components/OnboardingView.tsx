@@ -18,9 +18,19 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   onSaveOnboarding
 }) => {
   const hiredCandidates = candidates.filter(c => c.status === 'Hired');
-  const [selectedCandidateId, setSelectedCandidateId] = useState<string>(
-    hiredCandidates[0]?.id || candidates[0]?.id || ''
-  );
+  const [selectedCandidateId, setSelectedCandidateId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('mpc_onboarding_cand');
+      if (saved) return saved;
+    }
+    return hiredCandidates[0]?.id || candidates[0]?.id || '';
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && selectedCandidateId) {
+      localStorage.setItem('mpc_onboarding_cand', selectedCandidateId);
+    }
+  }, [selectedCandidateId]);
 
   const selectedCandidate = candidates.find(c => c.id === selectedCandidateId) || hiredCandidates[0] || candidates[0];
   const existingRecord = onboardingRecords[selectedCandidate?.id];
