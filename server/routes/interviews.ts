@@ -1,4 +1,7 @@
 import express from 'express';
+import multer from 'multer';
+import path from 'path';
+import fs from 'fs';
 import { db } from '../data/db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { InterviewSession } from '../../src/types';
@@ -6,6 +9,25 @@ import { config } from '../config';
 import Groq from 'groq-sdk';
 
 const router = express.Router();
+
+const uploadDir = path.resolve(__dirname, '../../uploads');
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
+
+const mediaStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, uploadDir),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname) || '.webm';
+    const safeId = String(req.params.candidateId || 'cand').replace(/[^a-zA-Z0-9-_]/g, '');
+    cb(null, `interview-${safeId}-${Date.now()}${ext}`);
+  }
+});
+
+const mediaUpload = multer({
+  storage: mediaStorage,
+  limits: { fileSize: 50 * 1024 * 1024 } // 50MB max for audio/video
+});
 
 // Cache generated questions per (candidateId + role + round) unless force=true
 const questionCache = new Map<string, { questions: { question: string; focusArea: string }[]; engine: string }>();
@@ -173,16 +195,347 @@ router.get('/:candidateId', authenticate, (req, res) => {
   res.json(session);
 });
 
+// POST /api/interviews/:candidateId/upload-media - Save recorded audio/video & transcribe with Whisper
+router.post('/:candidateId/upload-media', authenticate, mediaUpload.single('media'), async (req: AuthRequest, res) => {
+  try {
+    const candidateId = req.params.candidateId as string;
+    if (!req.file) {
+      return res.status(400).json({ error: 'No audio or video recording file provided.' });
+    }
+
+    const recordedMediaUrl = `/uploads/${req.file.filename}`;
+    let transcriptEn = '';
+    let engine = 'Saved Audio/Video';
+
+    const groqKey = process.env.GROQ_API_KEY || (config as any).groq?.apiKey;
+    if (groqKey && groqKey.trim().length > 10) {
+      try {
+        const groq = new Groq({ apiKey: groqKey });
+        const transcription = await groq.audio.transcriptions.create({
+          file: fs.createReadStream(req.file.path),
+          model: 'whisper-large-v3-turbo',
+          response_format: 'text'
+        });
+        const text = typeof transcription === 'string' ? transcription : (transcription as any)?.text || '';
+        if (text.trim()) {
+          transcriptEn = text.trim();
+          engine = 'Groq Whisper (whisper-large-v3-turbo)';
+        }
+      } catch (whisperErr: any) {
+        console.warn('[Interview Media] Whisper transcription failed:', whisperErr?.message);
+      }
+    }
+
+    if (!transcriptEn) {
+      transcriptEn = `[Audio/Video recording saved: ${req.file.originalname}. Whisper transcription unavailable or audio was silent.]`;
+    }
+
+    const cand = db.candidates.find(c => c.id === candidateId);
+    const existing: InterviewSession = db.interviewSessions[candidateId] || {
+      id: `INT-${Date.now()}`,
+      candidateId,
+      jobId: cand?.jobId || 'MPC-JOB-01',
+      interviewerName: req.user?.name || 'Interview Panel',
+      interviewerRole: 'Interviewer',
+      stage: 'Technical / Clinical',
+      scheduledTime: 'Today',
+      durationMinutes: 40,
+      mode: 'In-person',
+      status: 'In Progress',
+      mediaType: 'audio-video',
+      notes: [],
+      scorecard: []
+    };
+
+    const updatedSession: InterviewSession = {
+      ...existing,
+      recordedMediaUrl,
+      transcriptEn
+    };
+
+    db.setInterviewSession(candidateId, updatedSession);
+
+    db.logAudit({
+      userId: req.user?.id || 'USR-CURRENT',
+      userName: req.user?.name || 'Interviewer',
+      role: req.user?.role || 'interviewer',
+      action: 'INTERVIEW_MEDIA_TRANSCRIBED',
+      target: `${candidateId} (${cand?.name || 'Candidate'})`,
+      details: `Saved recording (${req.file.filename}) and generated transcript via ${engine}.`
+    });
+
+    res.json({
+      success: true,
+      recordedMediaUrl,
+      transcriptEn,
+      engine
+    });
+  } catch (err: any) {
+    console.error('[Interview Media Upload] Error:', err);
+    res.status(500).json({ error: err?.message || 'Failed to save & transcribe interview recording' });
+  }
+});
+
+// POST /api/interviews/:candidateId/extract-answers - Map spoken audio transcript into Q1..Q5 answer boxes
+router.post('/:candidateId/extract-answers', authenticate, async (req: AuthRequest, res) => {
+  try {
+    const candidateId = req.params.candidateId as string;
+    const existing = db.interviewSessions[candidateId];
+    const {
+      transcript = existing?.transcriptEn || '',
+      questions = []
+    } = req.body;
+
+    if (!transcript || transcript.startsWith('[Audio/Video recording saved') || transcript.startsWith('No interview transcript')) {
+      return res.json({ success: true, answers: {}, message: 'No spoken transcript available to map.' });
+    }
+
+    if (!Array.isArray(questions) || questions.length === 0) {
+      return res.status(400).json({ error: 'questions array is required' });
+    }
+
+    const qList = questions
+      .map((q: any, idx: number) => `Question ${idx}: ${typeof q === 'string' ? q : q.question}`)
+      .join('\n');
+
+    const prompt = `You are an expert HR Interview Scribe at My Pain Clinic Global.
+Read the following speech-to-text interview transcript and extract the candidate's spoken answer for each numbered interview question.
+
+INTERVIEW QUESTIONS:
+${qList}
+
+SPEECH-TO-TEXT TRANSCRIPT:
+"""
+${String(transcript).slice(0, 14000)}
+"""
+
+RULES:
+- For each question index ("0", "1", "2", ...), summarize clearly and concisely what the candidate answered in the transcript.
+- Preserve specific clinical, technical, or operational terms the candidate mentioned.
+- If a question was NOT asked or answered in the transcript, set its value to "" (empty string). Do NOT invent answers.
+- Return valid JSON strictly matching:
+{
+  "answers": {
+    "0": "Candidate's extracted answer for Question 0...",
+    "1": ""
+  }
+}`;
+
+    const groqKey = process.env.GROQ_API_KEY || (config as any).groq?.apiKey;
+    const groqModel = process.env.GROQ_MODEL || (config as any).groq?.model || 'llama-3.3-70b-versatile';
+    let mappedAnswers: Record<string, string> = {};
+
+    if (groqKey && groqKey.trim().length > 10) {
+      try {
+        const groq = new Groq({ apiKey: groqKey });
+        const completion = await groq.chat.completions.create({
+          messages: [
+            { role: 'system', content: 'You are an accurate interview scribe. Return valid JSON only.' },
+            { role: 'user', content: prompt }
+          ],
+          model: groqModel,
+          response_format: { type: 'json_object' },
+          temperature: 0
+        });
+        const raw = completion.choices[0]?.message?.content;
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed.answers && typeof parsed.answers === 'object') {
+            mappedAnswers = parsed.answers;
+          }
+        }
+      } catch (err: any) {
+        console.warn('[Extract Answers] Groq failed:', err?.message);
+      }
+    }
+
+    if (Object.keys(mappedAnswers).length === 0) {
+      // Fallback: place transcript summary in first question if AI unavailable
+      mappedAnswers = { '0': String(transcript).slice(0, 500) };
+    }
+
+    if (existing) {
+      db.setInterviewSession(candidateId, {
+        ...existing,
+        answers: { ...(existing.answers || {}), ...mappedAnswers } as any
+      });
+    }
+
+    res.json({ success: true, answers: mappedAnswers });
+  } catch (err: any) {
+    console.error('[Extract Answers] Error:', err);
+    res.status(500).json({ error: err?.message || 'Failed to extract answers from transcript' });
+  }
+});
+
+// POST /api/interviews/:candidateId/evaluate - AI Interview Judge (Evaluates transcript + Q&A + ratings)
+router.post('/:candidateId/evaluate', authenticate, async (req: AuthRequest, res) => {
+  try {
+    const candidateId = req.params.candidateId as string;
+    const cand = db.candidates.find(c => c.id === candidateId);
+    const existing = db.interviewSessions[candidateId];
+
+    const {
+      transcript = existing?.transcriptEn || '',
+      answers = existing?.answers || {},
+      questions = [],
+      ratings = existing?.ratings || {},
+      role = cand?.positionApplied || 'Candidate',
+      candidateName = cand?.name || 'Candidate',
+      strengths = existing?.strengths || '',
+      concerns = existing?.concerns || '',
+      interviewRound = existing?.stage || 'Technical / Clinical'
+    } = req.body;
+
+    // Format Q&A pairs cleanly
+    const qaLines = Object.entries(answers || {})
+      .filter(([, ans]) => String(ans || '').trim().length > 0)
+      .map(([idxStr, ans]) => {
+        const idx = Number(idxStr);
+        const qText = questions[idx]?.question || `Question ${idx + 1}`;
+        return `- ${qText}\n  Candidate Response: ${ans}`;
+      })
+      .join('\n');
+
+    const hasTranscript = Boolean(transcript && !transcript.startsWith('[Audio/Video recording saved') && !transcript.startsWith('No interview transcript'));
+    const hasQa = qaLines.trim().length > 0;
+
+    const prompt = `You are the Lead Interview Judge & Hiring Auditor at My Pain Clinic Global (Bandra West, Mumbai).
+Evaluate this candidate's actual interview performance objectively and strictly based ONLY on the evidence below.
+
+CANDIDATE & ROLE:
+- Name: ${candidateName}
+- Applied Role: ${role}
+- Interview Round: ${interviewRound}
+- Interviewer Ratings (1-5): ${JSON.stringify(ratings)}
+- Interviewer Observed Strengths: ${strengths || 'None noted'}
+- Interviewer Concerns / Gaps: ${concerns || 'None noted'}
+
+RECORDED INTERVIEW Q&A RESPONSES:
+${hasQa ? qaLines : 'No written Q&A responses recorded.'}
+
+SPEECH-TO-TEXT AUDIO TRANSCRIPT:
+${hasTranscript ? String(transcript).slice(0, 12000) : 'No spoken transcript recorded.'}
+
+INSTRUCTIONS:
+- Judge the candidate honestly based on the depth, accuracy, and clarity of their answers and transcript.
+- If very little evidence or weak answers were provided, give a conservative score and clearly flag what needs verification.
+- Return a valid JSON object strictly matching this schema:
+{
+  "summary": "2-3 sentence objective AI judgment of the candidate's interview performance for ${role}.",
+  "strengths": ["Up to 3 specific strengths observed from their answers/transcript"],
+  "recommendations": ["Up to 3 actionable hiring / verification recommendations"],
+  "verdict": "Strong Hire" | "Recommended" | "Borderline / Needs Review" | "Not Recommended",
+  "suggestedScore": 75
+}`;
+
+    const groqKey = process.env.GROQ_API_KEY || (config as any).groq?.apiKey;
+    const groqModel = process.env.GROQ_MODEL || (config as any).groq?.model || 'llama-3.3-70b-versatile';
+    const geminiKey = process.env.GEMINI_API_KEY || (config as any).gemini?.apiKey;
+
+    let aiSummaryObj: any = null;
+
+    if (groqKey && groqKey.trim().length > 10) {
+      try {
+        const groq = new Groq({ apiKey: groqKey });
+        const completion = await groq.chat.completions.create({
+          messages: [
+            { role: 'system', content: 'You are an objective Interview Judge. Return valid JSON only.' },
+            { role: 'user', content: prompt }
+          ],
+          model: groqModel,
+          response_format: { type: 'json_object' },
+          temperature: 0.1
+        });
+        const raw = completion.choices[0]?.message?.content;
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          aiSummaryObj = {
+            summary: parsed.summary || 'AI evaluation completed.',
+            strengths: Array.isArray(parsed.strengths) ? parsed.strengths.slice(0, 4) : [],
+            recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations.slice(0, 4) : [],
+            verdict: parsed.verdict || 'Borderline / Needs Review',
+            suggestedScore: Math.min(100, Math.max(0, Math.round(Number(parsed.suggestedScore) || 0))),
+            engine: `Groq AI (${groqModel})`
+          };
+        }
+      } catch (err: any) {
+        console.warn('[Interview Judge AI] Groq failed, falling back:', err?.message);
+      }
+    }
+
+    if (!aiSummaryObj && geminiKey && geminiKey.trim().length > 10) {
+      try {
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+            })
+          }
+        );
+        if (response.ok) {
+          const data: any = await response.json();
+          const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            aiSummaryObj = {
+              summary: parsed.summary || 'AI evaluation completed.',
+              strengths: Array.isArray(parsed.strengths) ? parsed.strengths.slice(0, 4) : [],
+              recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations.slice(0, 4) : [],
+              verdict: parsed.verdict || 'Borderline / Needs Review',
+              suggestedScore: Math.min(100, Math.max(0, Math.round(Number(parsed.suggestedScore) || 0))),
+              engine: 'Google Gemini 1.5 Flash'
+            };
+          }
+        }
+      } catch (err: any) {
+        console.warn('[Interview Judge AI] Gemini failed, falling back:', err?.message);
+      }
+    }
+
+    if (!aiSummaryObj) {
+      const ratingVals = Object.values(ratings || {}).map(Number).filter(n => n > 0);
+      const avgPct = ratingVals.length > 0 ? Math.round((ratingVals.reduce((a, b) => a + b, 0) / (ratingVals.length * 5)) * 100) : 50;
+      aiSummaryObj = {
+        summary: `${candidateName} completed the ${interviewRound} interview for ${role} with an average panel rating of ${avgPct}%. ${hasQa || hasTranscript ? 'Responses were recorded for review.' : 'No spoken transcript or Q&A notes were captured.'}`,
+        strengths: strengths ? [strengths] : ['Panel assessment recorded'],
+        recommendations: concerns ? [concerns, 'Review interview scorecard before final offer'] : ['Proceed based on panel recommendation'],
+        verdict: avgPct >= 80 ? 'Strong Hire' : avgPct >= 65 ? 'Recommended' : 'Borderline / Needs Review',
+        suggestedScore: avgPct,
+        engine: 'MPC Interview Rubric Engine'
+      };
+    }
+
+    if (existing) {
+      db.setInterviewSession(candidateId, {
+        ...existing,
+        aiSummary: aiSummaryObj
+      });
+    }
+
+    res.json({ success: true, aiSummary: aiSummaryObj });
+  } catch (err: any) {
+    console.error('[Interview Judge AI] Error:', err);
+    res.status(500).json({ error: err?.message || 'Failed to evaluate interview with AI' });
+  }
+});
+
 router.put('/:candidateId', authenticate, (req: AuthRequest, res) => {
   const candidateId = req.params.candidateId as string;
   const assessmentData = req.body;
-  const calculatedScore = Number(assessmentData.calculatedScore) || 85;
+  const calculatedScore = Number.isFinite(Number(assessmentData.calculatedScore))
+    ? Number(assessmentData.calculatedScore)
+    : 0;
   const nextStatus = assessmentData.nextStatus || 'Salary Negotiation';
 
   // 1. Update candidate score & status
   const cand = db.candidates.find(c => c.id === candidateId);
   if (cand) {
-    const resumeScore = cand.resumeScore || 80;
+    const resumeScore = cand.resumeScore || 0;
     const overall = Math.round((0.30 * resumeScore + 0.70 * calculatedScore) * 100) / 100;
     db.updateCandidate(candidateId, {
       interviewScore: calculatedScore,
@@ -191,13 +544,13 @@ router.put('/:candidateId', authenticate, (req: AuthRequest, res) => {
     });
   }
 
-  // 2. Upsert interview session
-  const existing = db.interviewSessions[candidateId] || {
+  // 2. Upsert interview session (preserving recorded media, transcript & AI summary if already saved)
+  const existing: InterviewSession = db.interviewSessions[candidateId] || {
     id: `INT-${Date.now()}`,
     candidateId,
     jobId: cand?.jobId || 'MPC-JOB-01',
-    interviewerName: assessmentData.interviewerName || 'Dr. Sameer Patel',
-    interviewerRole: 'Clinical Director',
+    interviewerName: assessmentData.interviewerName || 'Interview Panel',
+    interviewerRole: 'Interviewer',
     stage: assessmentData.stage || 'Technical / Clinical',
     scheduledTime: 'Today',
     durationMinutes: 40,
@@ -211,6 +564,9 @@ router.put('/:candidateId', authenticate, (req: AuthRequest, res) => {
   const updatedSession: InterviewSession = {
     ...existing,
     ...assessmentData,
+    recordedMediaUrl: assessmentData.recordedMediaUrl || existing.recordedMediaUrl,
+    transcriptEn: assessmentData.transcriptEn || existing.transcriptEn,
+    aiSummary: assessmentData.aiSummary || existing.aiSummary,
     status: 'Completed',
     candidateId
   };

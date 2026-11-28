@@ -124,6 +124,23 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
 
   const videoPreviewRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+
+  const [recordedMediaUrl, setRecordedMediaUrl] = useState<string>(interviewSession?.recordedMediaUrl || '');
+  const [liveTranscript, setLiveTranscript] = useState<string>(interviewSession?.transcriptEn || '');
+  const [aiEvaluation, setAiEvaluation] = useState<any>(interviewSession?.aiSummary || null);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+  const [isMappingAnswers, setIsMappingAnswers] = useState(false);
+  const [isEvaluatingAi, setIsEvaluatingAi] = useState(false);
+  const [mediaStatusMsg, setMediaStatusMsg] = useState<string>('');
+
+  // Sync saved session data when candidate changes
+  useEffect(() => {
+    setRecordedMediaUrl(interviewSession?.recordedMediaUrl || '');
+    setLiveTranscript(interviewSession?.transcriptEn || '');
+    setAiEvaluation(interviewSession?.aiSummary || null);
+  }, [candidate.id, interviewSession]);
 
   useEffect(() => {
     let interval: any = null;
@@ -138,7 +155,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
   }, [recordingStatus]);
 
   useEffect(() => {
-    if (mediaType === 'audio-video' && recordingStatus !== 'stopped') {
+    if (mediaType === 'audio-video' && activeTab === 'recorder' && recordingStatus !== 'stopped') {
       navigator.mediaDevices?.getUserMedia({ video: true, audio: true })
         .then((s) => {
           streamRef.current = s;
@@ -152,11 +169,11 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
     }
 
     return () => {
-      if (streamRef.current) {
+      if (streamRef.current && recordingStatus !== 'recording' && recordingStatus !== 'paused') {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
     };
-  }, [mediaType]);
+  }, [mediaType, activeTab]);
 
   const formatTimer = (totalSecs: number) => {
     const mins = Math.floor(totalSecs / 60);
@@ -164,10 +181,141 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const handleStart = () => setRecordingStatus('recording');
-  const handlePause = () => setRecordingStatus('paused');
-  const handleResume = () => setRecordingStatus('recording');
-  const handleStop = () => setRecordingStatus('stopped');
+  const runAiEvaluation = async (overrideTranscript?: string, overrideAnswers?: Record<number, string>) => {
+    setIsEvaluatingAi(true);
+    try {
+      const res = await api.evaluateInterviewWithAi(candidate.id, {
+        transcript: overrideTranscript ?? liveTranscript,
+        answers: (overrideAnswers ?? questionAnswers) as any,
+        questions: aiQuestions,
+        ratings: {
+          Communication: rateComm,
+          Knowledge: rateKnowledge,
+          Professionalism: rateProf,
+          Problem: rateProblem,
+          Fit: rateFit,
+          Overall: rateOverall
+        },
+        role: candidate.positionApplied,
+        candidateName: candidate.name,
+        strengths,
+        concerns,
+        interviewRound
+      });
+      if (res.aiSummary) {
+        setAiEvaluation(res.aiSummary);
+      }
+    } catch (err: any) {
+      console.warn('[Interview AI Evaluation] Error:', err?.message);
+    } finally {
+      setIsEvaluatingAi(false);
+    }
+  };
+
+  const autoFillAnswersFromTranscript = async (transcriptText: string): Promise<Record<number, string>> => {
+    if (!transcriptText || !transcriptText.trim()) return questionAnswers;
+    setIsMappingAnswers(true);
+    try {
+      const res = await api.extractInterviewAnswers(candidate.id, transcriptText, aiQuestions);
+      if (res.answers && typeof res.answers === 'object') {
+        const merged: Record<number, string> = { ...questionAnswers };
+        Object.entries(res.answers).forEach(([k, val]) => {
+          const idx = Number(k);
+          if (!isNaN(idx) && val && String(val).trim().length > 0) {
+            merged[idx] = String(val).trim();
+          }
+        });
+        setQuestionAnswers(merged);
+        return merged;
+      }
+    } catch (err: any) {
+      console.warn('[Auto-Fill Answers] Error:', err?.message);
+    } finally {
+      setIsMappingAnswers(false);
+    }
+    return questionAnswers;
+  };
+
+  const handleStart = async () => {
+    try {
+      setMediaStatusMsg('');
+      recordedChunksRef.current = [];
+      let stream = streamRef.current;
+
+      if (!stream || stream.getTracks().every(t => t.readyState === 'ended')) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: mediaType === 'audio-video'
+        });
+        streamRef.current = stream;
+        if (videoPreviewRef.current && mediaType === 'audio-video') {
+          videoPreviewRef.current.srcObject = stream;
+        }
+      }
+
+      const mimeType = mediaType === 'audio-only'
+        ? (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '')
+        : (MediaRecorder.isTypeSupported('video/webm') ? 'video/webm' : '');
+
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          recordedChunksRef.current.push(e.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const finalMime = recorder.mimeType || (mediaType === 'audio-only' ? 'audio/webm' : 'video/webm');
+        const blob = new Blob(recordedChunksRef.current, { type: finalMime });
+        if (blob.size === 0) return;
+
+        setIsUploadingMedia(true);
+        setMediaStatusMsg('Saving recording, transcribing with Groq Whisper & auto-filling Q&A answers...');
+        try {
+          const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
+          const res = await api.uploadInterviewMedia(candidate.id, blob, `interview.${ext}`);
+          setRecordedMediaUrl(res.recordedMediaUrl);
+          setLiveTranscript(res.transcriptEn);
+          const mapped = await autoFillAnswersFromTranscript(res.transcriptEn);
+          setMediaStatusMsg(`Saved, transcribed & auto-filled answers via ${res.engine}`);
+          await runAiEvaluation(res.transcriptEn, mapped);
+        } catch (err: any) {
+          setMediaStatusMsg(`Upload notice: ${err?.message || 'Could not upload audio'}`);
+        } finally {
+          setIsUploadingMedia(false);
+        }
+      };
+
+      recorder.start(1000);
+      setElapsedSeconds(0);
+      setRecordingStatus('recording');
+    } catch (err: any) {
+      setMediaStatusMsg(`Microphone/Camera permission needed: ${err?.message || 'Access denied'}`);
+    }
+  };
+
+  const handlePause = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+      mediaRecorderRef.current.pause();
+    }
+    setRecordingStatus('paused');
+  };
+
+  const handleResume = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'paused') {
+      mediaRecorderRef.current.resume();
+    }
+    setRecordingStatus('recording');
+  };
+
+  const handleStop = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    setRecordingStatus('stopped');
+  };
 
   const handleAnswerChange = (index: number, val: string) => {
     setQuestionAnswers(prev => ({ ...prev, [index]: val }));
@@ -203,7 +351,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
     return Math.round((sum / (rated.length * 5)) * 100 * 10) / 10;
   };
 
-  const handleSubmitAssessment = (e: React.FormEvent) => {
+  const handleSubmitAssessment = async (e: React.FormEvent) => {
     e.preventDefault();
     const calculatedTotal = calculateInterviewTotal();
 
@@ -235,6 +383,9 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
       recommendation,
       nextStatus,
       scorecard,
+      recordedMediaUrl: recordedMediaUrl || undefined,
+      transcriptEn: liveTranscript || undefined,
+      aiSummary: aiEvaluation || undefined,
       status: 'Completed',
       recordingDurationSeconds: elapsedSeconds || 1800
     };
@@ -242,6 +393,9 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
     onSaveAssessment(candidate.id, assessmentData, calculatedTotal, nextStatus);
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 4000);
+
+    // Trigger AI judgment in background so AI Transcript & Summary reflects actual Q&A + transcript
+    runAiEvaluation();
   };
 
   const calculatedTotal = calculateInterviewTotal();
@@ -589,37 +743,129 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => fetchAiQuestions(true)}
-              disabled={isGeneratingQuestions}
-              style={{
-                backgroundColor: '#EDF5FF',
-                border: '1px solid #D0E2FF',
-                color: '#0043CE',
-                borderRadius: 'var(--rounded-full)',
-                padding: '7px 14px',
-                fontSize: '12px',
-                fontWeight: 600,
-                cursor: isGeneratingQuestions ? 'wait' : 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}
-            >
-              {isGeneratingQuestions ? (
-                <>
-                  <RefreshCw size={13} className="spin-animate" />
-                  <span>Generating AI Questions...</span>
-                </>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              {recordingStatus !== 'recording' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMediaType('audio-only');
+                    handleStart();
+                  }}
+                  disabled={isUploadingMedia || isMappingAnswers}
+                  style={{
+                    backgroundColor: '#DEFBE6',
+                    border: '1px solid #A7F0BA',
+                    color: '#198038',
+                    borderRadius: 'var(--rounded-full)',
+                    padding: '7px 14px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: (isUploadingMedia || isMappingAnswers) ? 'wait' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  <Mic size={13} />
+                  <span>
+                    {isUploadingMedia || isMappingAnswers
+                      ? 'Transcribing & Auto-Filling...'
+                      : 'Record Audio & Auto-Fill'}
+                  </span>
+                </button>
               ) : (
-                <>
-                  <Sparkles size={13} />
-                  <span>Regenerate with AI</span>
-                </>
+                <button
+                  type="button"
+                  onClick={handleStop}
+                  style={{
+                    backgroundColor: '#DA1E28',
+                    border: 'none',
+                    color: '#FFFFFF',
+                    borderRadius: 'var(--rounded-full)',
+                    padding: '7px 14px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  <Square size={12} />
+                  <span>Stop &amp; Auto-Fill ({formatTimer(elapsedSeconds)})</span>
+                </button>
               )}
-            </button>
+
+              {liveTranscript && !liveTranscript.startsWith('[Audio/Video recording saved') && (
+                <button
+                  type="button"
+                  onClick={() => autoFillAnswersFromTranscript(liveTranscript)}
+                  disabled={isMappingAnswers}
+                  style={{
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid var(--colors-hairline)',
+                    color: 'var(--colors-ink)',
+                    borderRadius: 'var(--rounded-full)',
+                    padding: '7px 14px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: isMappingAnswers ? 'wait' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  <FileText size={13} />
+                  <span>{isMappingAnswers ? 'Auto-Filling...' : 'Auto-Fill from Transcript'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => fetchAiQuestions(true)}
+                disabled={isGeneratingQuestions}
+                style={{
+                  backgroundColor: '#EDF5FF',
+                  border: '1px solid #D0E2FF',
+                  color: '#0043CE',
+                  borderRadius: 'var(--rounded-full)',
+                  padding: '7px 14px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: isGeneratingQuestions ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
+              >
+                {isGeneratingQuestions ? (
+                  <>
+                    <RefreshCw size={13} className="spin-animate" />
+                    <span>Generating AI Questions...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={13} />
+                    <span>Regenerate with AI</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
+
+          {mediaStatusMsg && (
+            <div style={{
+              backgroundColor: '#EDF5FF',
+              border: '1px solid #D0E2FF',
+              color: '#0043CE',
+              padding: '10px 14px',
+              borderRadius: '10px',
+              fontSize: '13px',
+              fontWeight: 500
+            }}>
+              {mediaStatusMsg}
+            </div>
+          )}
 
           {/* Question Cards */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', opacity: isGeneratingQuestions ? 0.65 : 1, transition: 'opacity 0.15s ease' }}>
@@ -1035,11 +1281,12 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
               </button>
             </div>
 
-            <div style={{ display: 'flex', gap: '10px' }}>
-              {recordingStatus === 'idle' && (
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+              {(recordingStatus === 'idle' || recordingStatus === 'stopped') && (
                 <button
                   type="button"
                   onClick={handleStart}
+                  disabled={isUploadingMedia}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -1052,11 +1299,11 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
                     border: 'none',
                     fontSize: '13px',
                     fontWeight: 650,
-                    cursor: 'pointer'
+                    cursor: isUploadingMedia ? 'wait' : 'pointer'
                   }}
                 >
                   <Play size={15} />
-                  <span>Start recording</span>
+                  <span>{recordingStatus === 'stopped' ? 'Record again' : 'Start recording'}</span>
                 </button>
               )}
               {recordingStatus === 'recording' && (
@@ -1153,6 +1400,38 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
               )}
             </div>
           </div>
+
+          {mediaStatusMsg && (
+            <div style={{
+              backgroundColor: '#EDF5FF',
+              border: '1px solid #D0E2FF',
+              color: '#0043CE',
+              padding: '10px 14px',
+              borderRadius: '10px',
+              fontSize: '13px',
+              fontWeight: 500
+            }}>
+              {mediaStatusMsg}
+            </div>
+          )}
+
+          {recordedMediaUrl && (
+            <div style={{
+              backgroundColor: 'var(--colors-canvas-soft)',
+              border: '1px solid var(--colors-hairline)',
+              borderRadius: '12px',
+              padding: '14px'
+            }}>
+              <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '8px' }}>
+                Saved Interview Recording
+              </div>
+              {mediaType === 'audio-only' ? (
+                <audio controls src={recordedMediaUrl} style={{ width: '100%' }} />
+              ) : (
+                <video controls src={recordedMediaUrl} style={{ width: '100%', maxHeight: '260px', borderRadius: '8px', backgroundColor: '#000' }} />
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1174,52 +1453,117 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
             borderRadius: '20px',
             border: '1px solid var(--colors-hairline-soft)'
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-              <Sparkles size={18} color="var(--colors-accent)" />
-              <h3 style={{ fontSize: '18px', fontWeight: 650, color: 'var(--colors-ink)', margin: 0 }}>
-                AI Speech-To-Text Clinical Summary
-              </h3>
-            </div>
-            <p style={{ fontSize: '14px', lineHeight: 1.6, color: 'var(--colors-ink)', margin: '0 0 16px' }}>
-              {language === 'hi'
-                ? 'उम्मीदवार ने उन्नत क्लिनिकल फिजियोथेरेपी और डिफरेंशियल डायग्नोसिस में उत्कृष्ट ज्ञान प्रदर्शित किया। स्पाइनल मोबिलाइजेशन और दर्द प्रबंधन प्रोटोकॉल के उत्तर सटीक और मानक अनुपालन के अनुरूप थे।'
-                : 'Candidate demonstrated exemplary clinical grasp of non-interventional pain therapies, red-flag screening, and structured differential diagnosis. Approach towards spinal rehabilitation matches MPC Bandra standards.'}
-            </p>
-
-            {/* Strengths & Observations */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-              <div style={{ backgroundColor: '#ffffff', padding: '16px', borderRadius: '14px', border: '1px solid var(--colors-hairline)' }}>
-                <div style={{ fontSize: '12px', fontWeight: 700, color: '#198038', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Key Strengths
-                </div>
-                <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', color: 'var(--colors-ink)', lineHeight: 1.6 }}>
-                  <li>Strong musculoskeletal assessment methodology</li>
-                  <li>Informed consent and patient safety protocol adherence</li>
-                  <li>Fluent bilingual Hindi / English explanation</li>
-                </ul>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Sparkles size={18} color="var(--colors-accent)" />
+                <h3 style={{ fontSize: '18px', fontWeight: 650, color: 'var(--colors-ink)', margin: 0 }}>
+                  AI Interview Judgment & Summary
+                </h3>
+                {aiEvaluation?.verdict && (
+                  <span style={{
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    padding: '3px 10px',
+                    borderRadius: 'var(--rounded-full)',
+                    backgroundColor: aiEvaluation.verdict.includes('Strong') || aiEvaluation.verdict === 'Recommended' ? '#DEFBE6' : '#FFF8E1',
+                    color: aiEvaluation.verdict.includes('Strong') || aiEvaluation.verdict === 'Recommended' ? '#198038' : '#8A6100'
+                  }}>
+                    {aiEvaluation.verdict} {aiEvaluation.suggestedScore ? `(${aiEvaluation.suggestedScore}/100)` : ''}
+                  </span>
+                )}
               </div>
 
-              <div style={{ backgroundColor: '#ffffff', padding: '16px', borderRadius: '14px', border: '1px solid var(--colors-hairline)' }}>
-                <div style={{ fontSize: '12px', fontWeight: 700, color: '#B28600', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Recommendations
-                </div>
-                <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', color: 'var(--colors-ink)', lineHeight: 1.6 }}>
-                  <li>Proceed to Stage 3: Salary Negotiation</li>
-                  <li>Verify clinical registration council certificate</li>
-                  <li>Schedule orientation for Bandra electronic health record system</li>
-                </ul>
-              </div>
+              <button
+                type="button"
+                onClick={() => runAiEvaluation()}
+                disabled={isEvaluatingAi}
+                style={{
+                  backgroundColor: '#0F62FE',
+                  color: '#FFFFFF',
+                  border: 'none',
+                  borderRadius: 'var(--rounded-full)',
+                  padding: '6px 14px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: isEvaluatingAi ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
+              >
+                {isEvaluatingAi ? (
+                  <>
+                    <RefreshCw size={13} className="spin-animate" />
+                    <span>Evaluating...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={13} />
+                    <span>Run AI Judgment</span>
+                  </>
+                )}
+              </button>
             </div>
+
+            {aiEvaluation ? (
+              <>
+                <p style={{ fontSize: '14px', lineHeight: 1.6, color: 'var(--colors-ink)', margin: '0 0 16px' }}>
+                  {typeof aiEvaluation === 'string' ? aiEvaluation : aiEvaluation.summary}
+                </p>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
+                  <div style={{ backgroundColor: '#ffffff', padding: '16px', borderRadius: '14px', border: '1px solid var(--colors-hairline)' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#198038', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      AI-Observed Strengths
+                    </div>
+                    <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', color: 'var(--colors-ink)', lineHeight: 1.6 }}>
+                      {(aiEvaluation.strengths || []).map((s: string, i: number) => (
+                        <li key={i}>{s}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div style={{ backgroundColor: '#ffffff', padding: '16px', borderRadius: '14px', border: '1px solid var(--colors-hairline)' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#B28600', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      AI Recommendations
+                    </div>
+                    <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', color: 'var(--colors-ink)', lineHeight: 1.6 }}>
+                      {(aiEvaluation.recommendations || []).map((r: string, i: number) => (
+                        <li key={i}>{r}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <p style={{ fontSize: '13px', color: 'var(--colors-text-muted)', margin: 0 }}>
+                No AI interview judgment generated yet. Record the interview audio or fill in the Q&amp;A observations and click <strong>Save Assessment Scorecard</strong> or <strong>Run AI Judgment</strong>.
+              </p>
+            )}
           </div>
+
+          {recordedMediaUrl && (
+            <div style={{
+              backgroundColor: 'var(--colors-canvas-soft)',
+              border: '1px solid var(--colors-hairline)',
+              borderRadius: '14px',
+              padding: '16px'
+            }}>
+              <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '8px' }}>
+                Recorded Interview Audio / Video
+              </div>
+              <audio controls src={recordedMediaUrl} style={{ width: '100%' }} />
+            </div>
+          )}
 
           {/* Raw Full Transcript Box */}
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
               <div style={{ fontSize: '14px', fontWeight: 650, color: 'var(--colors-ink)' }}>
-                Bilingual STT Live Transcript (Hindi / English)
+                Speech-to-Text Interview Transcript
               </div>
               <span style={{ fontSize: '11px', color: 'var(--colors-text-muted)', backgroundColor: 'var(--colors-canvas-soft)', padding: '2px 8px', borderRadius: 'var(--rounded-full)' }}>
-                Whisper Medical Cloud API · 98.4% Confidence
+                {aiEvaluation?.engine || 'Groq Whisper STT'}
               </span>
             </div>
 
@@ -1232,9 +1576,10 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
               lineHeight: 1.7,
               color: '#F4F4F4',
               maxHeight: '280px',
-              overflowY: 'auto'
+              overflowY: 'auto',
+              whiteSpace: 'pre-wrap'
             }}>
-              {interviewSession?.transcriptEn || 'No interview transcript recorded yet. Use the Live Media Recorder tab or submit the assessment to generate a transcript.'}
+              {liveTranscript || 'No interview transcript recorded yet. Use the Live Media Recorder tab to record audio and generate a transcript.'}
             </div>
           </div>
         </div>

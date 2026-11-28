@@ -182,6 +182,68 @@ class ApiClient {
     });
   }
 
+  public async uploadInterviewMedia(candidateId: string, mediaBlob: Blob, filename: string): Promise<{
+    success: boolean;
+    recordedMediaUrl: string;
+    transcriptEn: string;
+    engine: string;
+  }> {
+    const formData = new FormData();
+    formData.append('media', mediaBlob, filename);
+
+    const res = await fetch(`${API_BASE}/interviews/${candidateId}/upload-media`, {
+      method: 'POST',
+      headers: {
+        'X-User-Role': this.currentRole
+      },
+      body: formData
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to upload & transcribe interview recording');
+    }
+    return res.json();
+  }
+
+  public async evaluateInterviewWithAi(candidateId: string, payload: {
+    transcript?: string;
+    answers?: Record<string, string>;
+    questions?: { question: string; focusArea: string }[];
+    ratings?: Record<string, number>;
+    role?: string;
+    candidateName?: string;
+    strengths?: string;
+    concerns?: string;
+    interviewRound?: string;
+  }): Promise<{
+    success: boolean;
+    aiSummary: {
+      summary: string;
+      strengths: string[];
+      recommendations: string[];
+      verdict: string;
+      suggestedScore: number;
+      engine: string;
+    };
+  }> {
+    return this.request(`/interviews/${candidateId}/evaluate`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  public async extractInterviewAnswers(
+    candidateId: string,
+    transcript: string,
+    questions: { question: string; focusArea: string }[]
+  ): Promise<{ success: boolean; answers: Record<string, string> }> {
+    return this.request(`/interviews/${candidateId}/extract-answers`, {
+      method: 'POST',
+      body: JSON.stringify({ transcript, questions })
+    });
+  }
+
   // Salary Negotiation
   public async getSalaryRecord(candidateId: string): Promise<SalaryRecord | null> {
     return this.request(`/salary/${candidateId}`);
