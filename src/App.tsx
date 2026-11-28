@@ -43,7 +43,7 @@ import { OfferLetterModal } from './components/OfferLetterModal';
 import { WhatsAppDrawer } from './components/WhatsAppDrawer';
 import { AuditLogView } from './components/AuditLogView';
 import { translations } from './i18n';
-import { Search, Plus, ArrowRight, Users, Video, FileSearch } from 'lucide-react';
+import { Search, Plus, ArrowRight, Users, Video, FileSearch, Sparkles, Filter, CheckCircle2, RotateCcw, Award } from 'lucide-react';
 
 export const App: React.FC = () => {
   const validTabs: ActiveTab[] = [
@@ -230,6 +230,68 @@ export const App: React.FC = () => {
 
   const t = translations[language];
   const [candidateSearch, setCandidateSearch] = useState('');
+
+  // AI Smart Candidate Filter State
+  const [aiFilterVacancyId, setAiFilterVacancyId] = useState<string>('ALL');
+  const [aiFilterQuery, setAiFilterQuery] = useState<string>('');
+  const [aiFilterMinExp, setAiFilterMinExp] = useState<string>('');
+  const [aiFilterMaxSalary, setAiFilterMaxSalary] = useState<string>('');
+  const [aiFilterMaxNotice, setAiFilterMaxNotice] = useState<string>('');
+  const [aiTopOnly, setAiTopOnly] = useState<boolean>(false);
+  const [isAiFiltering, setIsAiFiltering] = useState<boolean>(false);
+  const [aiFilterError, setAiFilterError] = useState<string | null>(null);
+  const [aiFilterResult, setAiFilterResult] = useState<{
+    engine: string;
+    summary: string;
+    rankings: Record<string, {
+      rank: number;
+      aiFitScore: number;
+      matchTier: 'Top Pick' | 'Strong Fit' | 'Moderate Fit' | 'Low Fit';
+      matchedHighlights: string[];
+      concerns: string[];
+      aiVerdict: string;
+    }>;
+  } | null>(null);
+
+  const handleRunAiFilter = async (customQuery?: string) => {
+    setIsAiFiltering(true);
+    setAiFilterError(null);
+    try {
+      const effectiveQuery = customQuery !== undefined ? customQuery : aiFilterQuery;
+      if (customQuery !== undefined) setAiFilterQuery(customQuery);
+      const res = await api.aiFilterCandidates({
+        vacancyId: aiFilterVacancyId,
+        query: effectiveQuery,
+        minExperience: aiFilterMinExp === '' ? '' : Number(aiFilterMinExp),
+        maxSalary: aiFilterMaxSalary === '' ? '' : Number(aiFilterMaxSalary),
+        maxNoticeDays: aiFilterMaxNotice === '' ? '' : Number(aiFilterMaxNotice)
+      });
+      const rankMap: Record<string, any> = {};
+      (res.rankings || []).forEach((item, idx) => {
+        rankMap[item.candidateId] = { ...item, rank: idx + 1 };
+      });
+      setAiFilterResult({
+        engine: res.engine,
+        summary: res.summary,
+        rankings: rankMap
+      });
+    } catch (err: any) {
+      setAiFilterError(err?.message || 'AI filtering failed. Please try again.');
+    } finally {
+      setIsAiFiltering(false);
+    }
+  };
+
+  const handleResetAiFilter = () => {
+    setAiFilterVacancyId('ALL');
+    setAiFilterQuery('');
+    setAiFilterMinExp('');
+    setAiFilterMaxSalary('');
+    setAiFilterMaxNotice('');
+    setAiTopOnly(false);
+    setAiFilterResult(null);
+    setAiFilterError(null);
+  };
 
   const handleRegisterCandidate = (newCand: Candidate, skipApiCall = false) => {
     setCandidates(prev =>
@@ -539,18 +601,32 @@ export const App: React.FC = () => {
     }
   };
 
-  const displayedCandidates = candidates.filter(c => {
-    if (currentRole === 'candidate') {
-      return candidates[0] ? c.id === candidates[0].id : true;
-    }
-    if (!candidateSearch) return true;
-    const query = candidateSearch.toLowerCase();
-    return c.name.toLowerCase().includes(query) ||
-           c.email.toLowerCase().includes(query) ||
-           c.positionApplied.toLowerCase().includes(query) ||
-           c.phone.toLowerCase().includes(query) ||
-           c.id.toLowerCase().includes(query);
-  });
+  const displayedCandidates = candidates
+    .filter(c => {
+      if (currentRole === 'candidate') {
+        return candidates[0] ? c.id === candidates[0].id : true;
+      }
+      if (aiFilterResult) {
+        const aiRank = aiFilterResult.rankings[c.id];
+        if (!aiRank) return false;
+        if (aiTopOnly && aiRank.matchTier !== 'Top Pick' && aiRank.matchTier !== 'Strong Fit') {
+          return false;
+        }
+      }
+      if (!candidateSearch) return true;
+      const query = candidateSearch.toLowerCase();
+      return c.name.toLowerCase().includes(query) ||
+             c.email.toLowerCase().includes(query) ||
+             c.positionApplied.toLowerCase().includes(query) ||
+             c.phone.toLowerCase().includes(query) ||
+             c.id.toLowerCase().includes(query);
+    })
+    .sort((a, b) => {
+      if (!aiFilterResult) return 0;
+      const rankA = aiFilterResult.rankings[a.id]?.rank ?? 9999;
+      const rankB = aiFilterResult.rankings[b.id]?.rank ?? 9999;
+      return rankA - rankB;
+    });
 
   const activeInterviewCandidate = candidates.find(c => c.id === activeInterviewCandidateId) || candidates[0];
   const activeResumeCandidate = candidates.find(c => c.id === activeResumeCandidateId) || candidates[0];
@@ -661,6 +737,169 @@ export const App: React.FC = () => {
                 )}
               </div>
 
+              {/* AI Candidate Smart Filter & Best-Fit Ranking Panel */}
+              {currentRole !== 'candidate' && candidates.length > 0 && (
+                <div className="carbon-card" style={{ padding: '20px', backgroundColor: '#F8FAFC', border: '1px solid #D0E2FF' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div style={{ width: '32px', height: '32px', borderRadius: '6px', backgroundColor: '#EDF5FF', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--cds-primary)' }}>
+                        <Sparkles size={18} />
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--cds-ink)' }}>
+                          AI Candidate Filter & Best-Fit Ranker
+                        </div>
+                        <div style={{ fontSize: '12px', color: 'var(--cds-ink-muted)' }}>
+                          Automatically evaluate, filter, and rank all submitted applicants to find the best candidate for HR.
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleRunAiFilter('Find the top overall best candidates with strongest clinical skills and experience')}
+                        disabled={isAiFiltering}
+                        className="btn btn-tertiary"
+                        style={{ height: '32px', fontSize: '12px', padding: '0 10px' }}
+                      >
+                        <Award size={14} />
+                        <span>Best Overall</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAiFilterMaxNotice('15');
+                          handleRunAiFilter('Prioritize immediate joiners with 15 days or less notice period and strong clinical fit');
+                        }}
+                        disabled={isAiFiltering}
+                        className="btn btn-tertiary"
+                        style={{ height: '32px', fontSize: '12px', padding: '0 10px' }}
+                      >
+                        Immediate Joiners
+                      </button>
+                      {aiFilterResult && (
+                        <button
+                          type="button"
+                          onClick={handleResetAiFilter}
+                          className="btn btn-tertiary"
+                          style={{ height: '32px', fontSize: '12px', padding: '0 10px', color: '#DA1E28' }}
+                        >
+                          <RotateCcw size={13} />
+                          <span>Reset Filter</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1.2fr) minmax(240px, 2fr) 110px 125px 120px auto', gap: '10px', alignItems: 'center' }}>
+                    <select
+                      value={aiFilterVacancyId}
+                      onChange={(e) => setAiFilterVacancyId(e.target.value)}
+                      className="form-select"
+                      style={{ height: '38px', fontSize: '13px', backgroundColor: '#FFFFFF' }}
+                    >
+                      <option value="ALL">All Job Roles ({candidates.length})</option>
+                      {vacancies.map(v => (
+                        <option key={v.id} value={v.id}>{v.title}</option>
+                      ))}
+                    </select>
+
+                    <input
+                      type="text"
+                      value={aiFilterQuery}
+                      onChange={(e) => setAiFilterQuery(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') handleRunAiFilter(); }}
+                      placeholder="AI criteria (e.g. MPT sports rehab, good communication...)"
+                      className="form-input"
+                      style={{ height: '38px', fontSize: '13px', backgroundColor: '#FFFFFF' }}
+                    />
+
+                    <input
+                      type="number"
+                      min="0"
+                      value={aiFilterMinExp}
+                      onChange={(e) => setAiFilterMinExp(e.target.value)}
+                      placeholder="Min yrs exp"
+                      className="form-input"
+                      style={{ height: '38px', fontSize: '13px', backgroundColor: '#FFFFFF' }}
+                    />
+
+                    <input
+                      type="number"
+                      min="0"
+                      value={aiFilterMaxSalary}
+                      onChange={(e) => setAiFilterMaxSalary(e.target.value)}
+                      placeholder="Max ₹ salary"
+                      className="form-input"
+                      style={{ height: '38px', fontSize: '13px', backgroundColor: '#FFFFFF' }}
+                    />
+
+                    <input
+                      type="number"
+                      min="0"
+                      value={aiFilterMaxNotice}
+                      onChange={(e) => setAiFilterMaxNotice(e.target.value)}
+                      placeholder="Max notice (d)"
+                      className="form-input"
+                      style={{ height: '38px', fontSize: '13px', backgroundColor: '#FFFFFF' }}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => handleRunAiFilter()}
+                      disabled={isAiFiltering}
+                      className="btn btn-primary"
+                      style={{ height: '38px', padding: '0 16px', whiteSpace: 'nowrap' }}
+                    >
+                      <Filter size={15} />
+                      <span>{isAiFiltering ? 'AI Filtering...' : 'Filter with AI'}</span>
+                    </button>
+                  </div>
+
+                  {aiFilterError && (
+                    <div style={{ marginTop: '12px', padding: '10px 14px', backgroundColor: '#FFF1F1', border: '1px solid #FFD7D9', color: '#DA1E28', fontSize: '13px' }}>
+                      {aiFilterError}
+                    </div>
+                  )}
+
+                  {aiFilterResult && (
+                    <div style={{
+                      marginTop: '14px',
+                      padding: '12px 16px',
+                      backgroundColor: '#FFFFFF',
+                      border: '1px solid #A6C8FF',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '12px'
+                    }}>
+                      <div style={{ flex: 1, minWidth: '260px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                          <span className="badge badge-blue" style={{ fontSize: '11px' }}>{aiFilterResult.engine}</span>
+                          <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)' }}>
+                            {Object.keys(aiFilterResult.rankings).length} candidate(s) ranked
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '13px', color: 'var(--cds-ink)' }}>
+                          {aiFilterResult.summary}
+                        </div>
+                      </div>
+
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--cds-ink)', cursor: 'pointer', userSelect: 'none' }}>
+                        <input
+                          type="checkbox"
+                          checked={aiTopOnly}
+                          onChange={(e) => setAiTopOnly(e.target.checked)}
+                        />
+                        <span>Show Top Picks & Strong Fits only</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Candidates Grid */}
               {displayedCandidates.length === 0 ? (
                 <div style={{
@@ -716,13 +955,79 @@ export const App: React.FC = () => {
                 </div>
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '20px' }}>
-                  {displayedCandidates.map((cand) => (
+                  {displayedCandidates.map((cand) => {
+                  const aiInfo = aiFilterResult?.rankings[cand.id];
+                  return (
                   <div
                     key={cand.id}
                     className="carbon-card carbon-card-hover"
-                    style={{ padding: '24px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
+                    style={{
+                      padding: '24px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      borderColor: aiInfo?.rank === 1 ? '#0F62FE' : undefined,
+                      boxShadow: aiInfo?.rank === 1 ? '0 0 0 1px #0F62FE' : undefined
+                    }}
                   >
                     <div>
+                      {aiInfo && (
+                        <div style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          marginBottom: '12px',
+                          padding: '8px 10px',
+                          backgroundColor: aiInfo.matchTier === 'Top Pick' ? '#DEFBE6' : aiInfo.matchTier === 'Strong Fit' ? '#EDF5FF' : '#F4F4F4',
+                          borderRadius: '4px'
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span style={{
+                              fontFamily: 'var(--font-mono)',
+                              fontWeight: 700,
+                              fontSize: '12px',
+                              color: aiInfo.matchTier === 'Top Pick' ? '#0E6027' : '#0F62FE'
+                            }}>
+                              #{aiInfo.rank}
+                            </span>
+                            <span style={{
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              color: aiInfo.matchTier === 'Top Pick' ? '#0E6027' : aiInfo.matchTier === 'Strong Fit' ? '#0043CE' : '#525252'
+                            }}>
+                              {aiInfo.matchTier}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: '13px', color: 'var(--cds-ink)' }}>
+                              AI Fit: {aiInfo.aiFitScore}/100
+                            </span>
+                            {cand.status !== 'Interview' && cand.status !== 'Hired' && cand.status !== 'Salary Negotiation' && cand.status !== 'Offer Approval' && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateStatus(cand.id, 'Interview')}
+                                style={{
+                                  backgroundColor: '#0E6027',
+                                  color: '#FFFFFF',
+                                  border: 'none',
+                                  borderRadius: '3px',
+                                  padding: '3px 8px',
+                                  fontSize: '11px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px'
+                                }}
+                              >
+                                <CheckCircle2 size={11} />
+                                <span>Shortlist</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' }}>
                         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
                           <img
@@ -781,6 +1086,29 @@ export const App: React.FC = () => {
                           </strong>
                         </div>
                       </div>
+
+                      {aiInfo && (
+                        <div style={{
+                          fontSize: '12px',
+                          color: 'var(--cds-ink)',
+                          backgroundColor: '#F8FAFC',
+                          borderLeft: '3px solid #0F62FE',
+                          padding: '8px 10px',
+                          marginBottom: '14px'
+                        }}>
+                          <div style={{ fontWeight: 600, marginBottom: '3px' }}>{aiInfo.aiVerdict}</div>
+                          {aiInfo.matchedHighlights.length > 0 && (
+                            <div style={{ color: '#0E6027', fontSize: '11px' }}>
+                              + {aiInfo.matchedHighlights.join(' · ')}
+                            </div>
+                          )}
+                          {aiInfo.concerns.length > 0 && (
+                            <div style={{ color: '#8E6A00', fontSize: '11px', marginTop: '2px' }}>
+                              ! {aiInfo.concerns.join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', paddingTop: '16px', borderTop: '1px solid var(--cds-hairline)' }}>
@@ -818,7 +1146,8 @@ export const App: React.FC = () => {
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
               )}
             </div>

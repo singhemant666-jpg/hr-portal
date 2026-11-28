@@ -388,6 +388,32 @@ class ApiClient {
     return res.json();
   }
 
+  public async aiFilterCandidates(params: {
+    vacancyId?: string;
+    query?: string;
+    minExperience?: number | '';
+    maxSalary?: number | '';
+    maxNoticeDays?: number | '';
+    includeRejected?: boolean;
+  }): Promise<{
+    success: boolean;
+    engine: string;
+    summary: string;
+    rankings: Array<{
+      candidateId: string;
+      aiFitScore: number;
+      matchTier: 'Top Pick' | 'Strong Fit' | 'Moderate Fit' | 'Low Fit';
+      matchedHighlights: string[];
+      concerns: string[];
+      aiVerdict: string;
+    }>;
+  }> {
+    return this.request('/screening/ai-filter', {
+      method: 'POST',
+      body: JSON.stringify(params)
+    });
+  }
+
   // Employee & Alumni Talent Bank
   public async getEmployeeBankRecords(params?: Record<string, string>): Promise<EmployeeBankRecord[]> {
     let query = '';
