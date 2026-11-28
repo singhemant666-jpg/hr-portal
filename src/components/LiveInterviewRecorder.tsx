@@ -154,26 +154,15 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
     return () => clearInterval(interval);
   }, [recordingStatus]);
 
+  // Only clean up media tracks on unmount; never auto-start camera/mic on page visit
   useEffect(() => {
-    if (mediaType === 'audio-video' && activeTab === 'recorder' && recordingStatus !== 'stopped') {
-      navigator.mediaDevices?.getUserMedia({ video: true, audio: true })
-        .then((s) => {
-          streamRef.current = s;
-          if (videoPreviewRef.current) {
-            videoPreviewRef.current.srcObject = s;
-          }
-        })
-        .catch((e) => {
-          console.warn('Camera preview in fallback mode:', e);
-        });
-    }
-
     return () => {
-      if (streamRef.current && recordingStatus !== 'recording' && recordingStatus !== 'paused') {
+      if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
       }
     };
-  }, [mediaType, activeTab]);
+  }, []);
 
   const formatTimer = (totalSecs: number) => {
     const mins = Math.floor(totalSecs / 60);
@@ -236,24 +225,28 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
     return questionAnswers;
   };
 
-  const handleStart = async () => {
+  const handleStart = async (forceAudioOnly = false) => {
     try {
       setMediaStatusMsg('');
       recordedChunksRef.current = [];
-      let stream = streamRef.current;
 
-      if (!stream || stream.getTracks().every(t => t.readyState === 'ended')) {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: mediaType === 'audio-video'
-        });
-        streamRef.current = stream;
-        if (videoPreviewRef.current && mediaType === 'audio-video') {
-          videoPreviewRef.current.srcObject = stream;
-        }
+      // Stop any previous stream tracks before starting a new recording
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop());
+        streamRef.current = null;
       }
 
-      const mimeType = mediaType === 'audio-only'
+      const useVideo = !forceAudioOnly && mediaType === 'audio-video';
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: useVideo
+      });
+      streamRef.current = stream;
+      if (videoPreviewRef.current && useVideo) {
+        videoPreviewRef.current.srcObject = stream;
+      }
+
+      const mimeType = !useVideo
         ? (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '')
         : (MediaRecorder.isTypeSupported('video/webm') ? 'video/webm' : '');
 
@@ -313,6 +306,13 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
   const handleStop = () => {
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoPreviewRef.current) {
+      videoPreviewRef.current.srcObject = null;
     }
     setRecordingStatus('stopped');
   };
@@ -749,7 +749,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
                   type="button"
                   onClick={() => {
                     setMediaType('audio-only');
-                    handleStart();
+                    handleStart(true);
                   }}
                   disabled={isUploadingMedia || isMappingAnswers}
                   style={{
@@ -1285,7 +1285,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
               {(recordingStatus === 'idle' || recordingStatus === 'stopped') && (
                 <button
                   type="button"
-                  onClick={handleStart}
+                  onClick={() => handleStart(false)}
                   disabled={isUploadingMedia}
                   style={{
                     display: 'flex',

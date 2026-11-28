@@ -82,7 +82,7 @@ export const ComparisonMatrix: React.FC<ComparisonMatrixProps> = ({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
       {/* Carbon Section Header with Light Weight Display */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', borderBottom: '1px solid var(--cds-hairline)', paddingBottom: '20px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '16px', borderBottom: '1px solid var(--cds-hairline)', paddingBottom: '20px' }}>
         <div>
           <div style={{ fontSize: '14px', color: 'var(--cds-primary)', letterSpacing: '0.16px', marginBottom: '8px' }}>
             Decision matrix
@@ -91,19 +91,19 @@ export const ComparisonMatrix: React.FC<ComparisonMatrixProps> = ({
             {t.comparison.title}
           </h1>
           <p style={{ fontSize: '14px', color: 'var(--cds-ink-muted)', marginTop: '4px' }}>
-            FR-014: Standardized role-specific rubric ranking with formula: <strong>0.30(Resume match) + 0.70(Interview score)</strong>
+            Standardized role-specific rubric ranking with formula: <strong>0.30(Resume match) + 0.70(Interview score)</strong>
           </p>
         </div>
 
         {/* Filters */}
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Filter size={16} color="var(--cds-ink-muted)" />
             <select
               value={selectedJobId}
               onChange={(e) => setSelectedJobId(e.target.value)}
               className="form-select"
-              style={{ width: '220px', height: '40px' }}
+              style={{ width: '210px', height: '40px' }}
             >
               <option value="ALL">All vacancies</option>
               {vacancies.map((v) => (
@@ -118,7 +118,7 @@ export const ComparisonMatrix: React.FC<ComparisonMatrixProps> = ({
             value={selectedTier}
             onChange={(e) => setSelectedTier(e.target.value)}
             className="form-select"
-            style={{ width: '180px', height: '40px' }}
+            style={{ width: '185px', height: '40px' }}
           >
             <option value="ALL">All priority tiers</option>
             <option value="HIGH">High priority (85+)</option>
@@ -129,17 +129,17 @@ export const ComparisonMatrix: React.FC<ComparisonMatrixProps> = ({
       </div>
 
       {/* Carbon Table */}
-      <div className="carbon-card">
-        <table style={{ width: '100%' }}>
+      <div className="carbon-card" style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', minWidth: '860px', borderCollapse: 'collapse' }}>
           <thead>
             <tr>
-              <th style={{ padding: '14px 20px' }}>Rank & Candidate</th>
-              <th style={{ padding: '14px 16px' }}>Resume match (30%)</th>
-              <th style={{ padding: '14px 16px' }}>Interview score (70%)</th>
-              <th style={{ padding: '14px 16px' }}>Overall score</th>
-              <th style={{ padding: '14px 16px' }}>Priority tier</th>
-              <th style={{ padding: '14px 16px' }}>Current status</th>
-              <th style={{ padding: '14px 20px', textAlign: 'right' }}>Actions</th>
+              <th style={{ padding: '14px 20px', whiteSpace: 'nowrap' }}>Rank & Candidate</th>
+              <th style={{ padding: '14px 16px', whiteSpace: 'nowrap' }}>Resume match (30%)</th>
+              <th style={{ padding: '14px 16px', whiteSpace: 'nowrap' }}>Interview score (70%)</th>
+              <th style={{ padding: '14px 16px', whiteSpace: 'nowrap' }}>Overall score</th>
+              <th style={{ padding: '14px 16px', whiteSpace: 'nowrap' }}>Priority tier</th>
+              <th style={{ padding: '14px 16px', whiteSpace: 'nowrap' }}>Current status</th>
+              <th style={{ padding: '14px 20px', textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -167,8 +167,10 @@ export const ComparisonMatrix: React.FC<ComparisonMatrixProps> = ({
                   <td style={{ padding: '16px 20px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                       <span style={{
-                        width: '24px',
-                        height: '24px',
+                        width: '26px',
+                        height: '26px',
+                        borderRadius: '6px',
+                        flexShrink: 0,
                         backgroundColor: index < 3 ? 'var(--cds-ink)' : 'var(--cds-surface-2)',
                         color: index < 3 ? '#FFFFFF' : 'var(--cds-ink)',
                         fontSize: '12px',
@@ -183,7 +185,7 @@ export const ComparisonMatrix: React.FC<ComparisonMatrixProps> = ({
                       <img
                         src={candidate.photoUrl || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80"}
                         alt={candidate.name}
-                        style={{ width: '40px', height: '40px', objectFit: 'cover', border: '1px solid var(--cds-hairline)' }}
+                        style={{ width: '40px', height: '40px', borderRadius: '8px', flexShrink: 0, objectFit: 'cover', border: '1px solid var(--cds-hairline)' }}
                       />
                       <div>
                         <div style={{ fontWeight: 600, color: 'var(--cds-ink)' }}>
@@ -241,11 +243,11 @@ export const ComparisonMatrix: React.FC<ComparisonMatrixProps> = ({
                   </td>
 
                   <td style={{ padding: '16px 20px', textAlign: 'right' }}>
-                    <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                    <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'nowrap' }}>
                       <button
                         onClick={() => onSelectCandidate(candidate)}
                         className="btn btn-tertiary"
-                        style={{ height: '32px', padding: '0 10px', fontSize: '12px' }}
+                        style={{ height: '32px', padding: '0 12px', fontSize: '12px', border: '1px solid var(--cds-hairline)', backgroundColor: '#FFFFFF', whiteSpace: 'nowrap' }}
                       >
                         <Eye size={14} />
                         <span>View</span>
