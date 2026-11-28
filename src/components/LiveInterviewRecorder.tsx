@@ -60,23 +60,23 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Form Fields
-  const [interviewer, setInterviewer] = useState(interviewSession?.interviewerName || 'Dr. Sameer Patel (Clinical Director)');
+  const [interviewer, setInterviewer] = useState(interviewSession?.interviewerName || '');
   const [interviewDate, setInterviewDate] = useState(interviewSession?.date || new Date().toISOString().slice(0, 10));
   const [interviewRound, setInterviewRound] = useState(interviewSession?.stage || 'Technical / Clinical');
   const [questionAnswers, setQuestionAnswers] = useState<Record<number, string>>(
     (interviewSession?.answers as any) || {}
   );
 
-  // Ratings 1-5
-  const [rateComm, setRateComm] = useState<number>(Number(interviewSession?.ratings?.Communication || 4));
-  const [rateKnowledge, setRateKnowledge] = useState<number>(Number(interviewSession?.ratings?.Knowledge || 4));
-  const [rateProf, setRateProf] = useState<number>(Number(interviewSession?.ratings?.Professionalism || 4));
-  const [rateProblem, setRateProblem] = useState<number>(Number(interviewSession?.ratings?.Problem || 4));
-  const [rateFit, setRateFit] = useState<number>(Number(interviewSession?.ratings?.Fit || 4));
-  const [rateOverall, setRateOverall] = useState<number>(Number(interviewSession?.ratings?.Overall || 4));
+  // Ratings 1-5 (0 = not yet rated)
+  const [rateComm, setRateComm] = useState<number>(Number(interviewSession?.ratings?.Communication || 0));
+  const [rateKnowledge, setRateKnowledge] = useState<number>(Number(interviewSession?.ratings?.Knowledge || 0));
+  const [rateProf, setRateProf] = useState<number>(Number(interviewSession?.ratings?.Professionalism || 0));
+  const [rateProblem, setRateProblem] = useState<number>(Number(interviewSession?.ratings?.Problem || 0));
+  const [rateFit, setRateFit] = useState<number>(Number(interviewSession?.ratings?.Fit || 0));
+  const [rateOverall, setRateOverall] = useState<number>(Number(interviewSession?.ratings?.Overall || 0));
 
-  const [strengths, setStrengths] = useState(interviewSession?.strengths || 'Demonstrates clear clinical reasoning, excellent bedside empathy, and solid patient communication.');
-  const [concerns, setConcerns] = useState(interviewSession?.concerns || 'Notice period is 60 days; earliest joining date needs alignment with patient caseload.');
+  const [strengths, setStrengths] = useState(interviewSession?.strengths || '');
+  const [concerns, setConcerns] = useState(interviewSession?.concerns || '');
   const [interviewNotes, setInterviewNotes] = useState(interviewSession?.notes?.[0]?.note || '');
   const [recommendation, setRecommendation] = useState<string>(interviewSession?.recommendation || 'Recommend');
   const [nextStatus, setNextStatus] = useState<Candidate['status']>(interviewSession?.nextStatus || 'Salary Negotiation');
@@ -754,9 +754,16 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setInterviewer('');
                   setQuestionAnswers({});
                   setStrengths('');
                   setConcerns('');
+                  setRateComm(0);
+                  setRateKnowledge(0);
+                  setRateProf(0);
+                  setRateProblem(0);
+                  setRateFit(0);
+                  setRateOverall(0);
                 }}
                 style={{
                   backgroundColor: 'transparent',
@@ -1114,11 +1121,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
               maxHeight: '280px',
               overflowY: 'auto'
             }}>
-              {interviewSession?.transcriptEn || 
-`[00:01] Dr. Sameer Patel: Welcome ${candidate.name}. Could you explain your clinical protocol when examining chronic musculoskeletal or spine pain?
-[00:15] ${candidate.name}: Thank you Dr. Patel. My primary evaluation begins with ruling out red flags—such as myelopathy signs, progressive motor deficits, or constitutional symptoms. Once cleared, I evaluate range of motion, facet joint loading, and specific dermatomal distribution.
-[00:48] Dr. Sameer Patel: How do you handle patient expectations regarding non-surgical decompression and therapeutic rehabilitation?
-[01:05] ${candidate.name}: Transparency is critical. I explain that physical rehabilitation and therapeutic modalities are progressive. We set 2-week milestones and emphasize patient active exercise compliance alongside manual therapy.`}
+              {interviewSession?.transcriptEn || 'No interview transcript recorded yet. Use the Live Media Recorder tab or submit the assessment to generate a transcript.'}
             </div>
           </div>
         </div>

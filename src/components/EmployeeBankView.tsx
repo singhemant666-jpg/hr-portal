@@ -70,12 +70,12 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
   const [formPreviousCompany, setFormPreviousCompany] = useState('');
   const [formDateOfJoining, setFormDateOfJoining] = useState('');
   const [formLastWorkingDay, setFormLastWorkingDay] = useState('');
-  const [formExperience, setFormExperience] = useState<number | string>(2.5);
+  const [formExperience, setFormExperience] = useState<number | string>('');
   const [formLastSalary, setFormLastSalary] = useState('');
-  const [formReason, setFormReason] = useState('Better Career Opportunity');
+  const [formReason, setFormReason] = useState('');
   const [formRating, setFormRating] = useState<number>(5);
   const [formRehire, setFormRehire] = useState<EmployeeBankRecord['rehireEligible']>('Eligible');
-  const [formSkills, setFormSkills] = useState('Spine Rehab, Manual Therapy, Patient Communication');
+  const [formSkills, setFormSkills] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [formError, setFormError] = useState('');
 

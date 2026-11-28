@@ -90,6 +90,7 @@ export interface Vacancy {
   preferredSkills: string[];
   openPositions: number;
   status: 'Active' | 'Draft' | 'Closed';
+  jobDescription?: string;
   createdDate: string;
   closingDate: string;
   weights: {

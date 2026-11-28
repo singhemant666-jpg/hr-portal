@@ -132,6 +132,7 @@ export async function initMySQLDatabase(): Promise<void> {
       preferred_skills LONGTEXT,
       open_positions INT DEFAULT 1,
       status VARCHAR(50) DEFAULT 'Active',
+      job_description LONGTEXT,
       weights LONGTEXT,
       created_date VARCHAR(50),
       closing_date VARCHAR(50),

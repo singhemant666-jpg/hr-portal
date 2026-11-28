@@ -36,15 +36,15 @@ export const CandidateRegistrationModal: React.FC<CandidateRegistrationModalProp
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [dob, setDob] = useState('');
-  const [city, setCity] = useState('Mumbai');
+  const [city, setCity] = useState('');
   const [address, setAddress] = useState('');
   const [source, setSource] = useState('Direct Application');
 
   const [qualification, setQualification] = useState('');
   const [license, setLicense] = useState('');
-  const [experience, setExperience] = useState<number | string>(2);
+  const [experience, setExperience] = useState<number | string>('');
   const [employer, setEmployer] = useState('');
-  const [noticePeriod, setNoticePeriod] = useState('30 days');
+  const [noticePeriod, setNoticePeriod] = useState('');
   const [earliestJoining, setEarliestJoining] = useState('');
 
   const [currentSalary, setCurrentSalary] = useState<number | string>('');

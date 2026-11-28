@@ -45,7 +45,7 @@ export const OfferLetterModal: React.FC<OfferLetterModalProps> = ({
   );
   const [joiningDate, setJoiningDate] = useState(existingOffer?.joiningDate || candidate?.earliestJoining || candidate?.joiningDate || '15 November 2026');
   const [location, setLocation] = useState(existingOffer?.location || 'MPC Bandra Clinic, Mumbai');
-  const [reportingManager, setReportingManager] = useState(existingOffer?.reportingManager || 'Dr. Sameer Patel (Clinical Director)');
+  const [reportingManager, setReportingManager] = useState(existingOffer?.reportingManager || '');
   const [status, setStatus] = useState<OfferLetter['status']>(existingOffer?.status || 'Draft');
 
   if (!isOpen) return null;

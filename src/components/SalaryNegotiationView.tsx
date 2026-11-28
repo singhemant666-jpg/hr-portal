@@ -28,7 +28,7 @@ export const SalaryNegotiationView: React.FC<SalaryNegotiationViewProps> = ({
   const [offerStatus, setOfferStatus] = useState<SalaryRecord['offerStatus']>(selectedCandidate?.salaryRecord?.offerStatus || 'Negotiation in Progress');
   const [nextStatus, setNextStatus] = useState<Candidate['status']>(selectedCandidate?.status || 'Salary Negotiation');
   const [joiningDate, setJoiningDate] = useState(selectedCandidate?.earliestJoining || selectedCandidate?.joiningDate || '');
-  const [approver, setApprover] = useState(selectedCandidate?.salaryRecord?.approver || 'Dr. Sameer Patel (Clinical Director)');
+  const [approver, setApprover] = useState(selectedCandidate?.salaryRecord?.approver || '');
   const [notes, setNotes] = useState(selectedCandidate?.salaryRecord?.notes || '');
   const [savedNotice, setSavedNotice] = useState(false);
 

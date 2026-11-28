@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Vacancy, Language } from '../types';
 import { translations } from '../i18n';
+import { api } from '../api/client';
 import { 
   Briefcase, 
   Plus, 
@@ -13,7 +14,10 @@ import {
   Sliders,
   Calendar,
   Layers,
-  Sparkles
+  Sparkles,
+  RefreshCw,
+  FileText,
+  Copy
 } from 'lucide-react';
 
 interface VacanciesViewProps {
@@ -41,13 +45,52 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
   const [location, setLocation] = useState('MPC Bandra Clinic, Mumbai');
   const [jobType, setJobType] = useState<'Full-time' | 'Remote' | 'Hybrid'>('Full-time');
   const [minExp, setMinExp] = useState<number>(2);
-  const [salaryRange, setSalaryRange] = useState('₹45,000 - ₹70,000 / month');
+  const [salaryRange, setSalaryRange] = useState('');
   const [openPositions, setOpenPositions] = useState<number>(1);
-  const [requiredSkillsStr, setRequiredSkillsStr] = useState('Clinical Assessment, Patient Care, Rehabilitation Planning');
-  const [preferredSkillsStr, setPreferredSkillsStr] = useState('Manual Therapy, Dry Needling');
+  const [requiredSkillsStr, setRequiredSkillsStr] = useState('');
+  const [preferredSkillsStr, setPreferredSkillsStr] = useState('');
   const [closingDate, setClosingDate] = useState('2026-12-31');
+  const [jobDescription, setJobDescription] = useState('');
+  const [isGeneratingJd, setIsGeneratingJd] = useState(false);
+  const [jdEngineNotice, setJdEngineNotice] = useState<string | null>(null);
+  const [viewingJdVacancy, setViewingJdVacancy] = useState<Vacancy | null>(null);
+  const [copiedJd, setCopiedJd] = useState(false);
   const [createError, setCreateError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleGenerateJd = async () => {
+    if (!title.trim()) {
+      setCreateError('Please enter a Job Title first so AI can write a tailored Job Description.');
+      return;
+    }
+    setCreateError('');
+    setIsGeneratingJd(true);
+    setJdEngineNotice(null);
+    try {
+      const res = await api.generateJobDescription({
+        title: title.trim(),
+        department,
+        location,
+        type: jobType,
+        minExperienceYears: minExp,
+        salaryRange
+      });
+      if (res.jobDescription) {
+        setJobDescription(res.jobDescription);
+      }
+      if (res.requiredSkills && res.requiredSkills.length > 0) {
+        setRequiredSkillsStr(res.requiredSkills.join(', '));
+      }
+      if (res.preferredSkills && res.preferredSkills.length > 0) {
+        setPreferredSkillsStr(res.preferredSkills.join(', '));
+      }
+      setJdEngineNotice(`Generated with ${res.engine}`);
+    } catch (err: any) {
+      setCreateError(err?.message || 'Failed to generate Job Description with AI');
+    } finally {
+      setIsGeneratingJd(false);
+    }
+  };
 
   // Rubric Edit State
   const [rubricResume, setRubricResume] = useState(30);
@@ -132,6 +175,7 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
         preferredSkills: prefSkills,
         openPositions: Number(openPositions) || 1,
         status: 'Active',
+        jobDescription: jobDescription.trim() || undefined,
         createdDate: new Date().toISOString().split('T')[0],
         closingDate: closingDate || '2026-12-31',
         weights: {
@@ -149,6 +193,8 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
       setIsCreateModalOpen(false);
       // Reset form
       setTitle('');
+      setJobDescription('');
+      setJdEngineNotice(null);
       setRequiredSkillsStr('Clinical Assessment, Patient Care');
     } catch (err: any) {
       setCreateError(err?.message || 'Failed to create vacancy');
@@ -380,27 +426,50 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
                   color: 'var(--colors-text-muted)'
                 }}>
                   <span>Closing: {vacancy.closingDate}</span>
-                  <button 
-                    onClick={() => openRubricModal(vacancy)}
-                    style={{
-                      backgroundColor: 'transparent',
-                      border: '1px solid var(--colors-hairline)',
-                      color: 'var(--colors-ink)',
-                      borderRadius: 'var(--rounded-full)',
-                      padding: '6px 14px',
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}
-                    onMouseEnter={e => { e.currentTarget.style.backgroundColor = 'var(--colors-canvas-soft)'; }}
-                    onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
-                  >
-                    <Sliders size={13} />
-                    <span>Configure rubric</span>
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    {vacancy.jobDescription && (
+                      <button
+                        onClick={() => setViewingJdVacancy(vacancy)}
+                        style={{
+                          backgroundColor: '#EDF5FF',
+                          border: '1px solid #D0E2FF',
+                          color: '#0043CE',
+                          borderRadius: 'var(--rounded-full)',
+                          padding: '6px 12px',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '5px'
+                        }}
+                      >
+                        <FileText size={13} />
+                        <span>View JD</span>
+                      </button>
+                    )}
+                    <button 
+                      onClick={() => openRubricModal(vacancy)}
+                      style={{
+                        backgroundColor: 'transparent',
+                        border: '1px solid var(--colors-hairline)',
+                        color: 'var(--colors-ink)',
+                        borderRadius: 'var(--rounded-full)',
+                        padding: '6px 14px',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px'
+                      }}
+                      onMouseEnter={e => { e.currentTarget.style.backgroundColor = 'var(--colors-canvas-soft)'; }}
+                      onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                    >
+                      <Sliders size={13} />
+                      <span>Configure rubric</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -661,6 +730,73 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
                     fontSize: '14px',
                     outline: 'none',
                     boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              {/* AI Job Description (JD) Generator */}
+              <div style={{
+                backgroundColor: '#F8FBFF',
+                border: '1px solid #D0E2FF',
+                borderRadius: '14px',
+                padding: '14px'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '10px', flexWrap: 'wrap' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)' }}>
+                      Job Description (JD)
+                    </label>
+                    {jdEngineNotice && (
+                      <span style={{ fontSize: '11px', color: '#198038', fontWeight: 500 }}>{jdEngineNotice}</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleGenerateJd}
+                    disabled={isGeneratingJd}
+                    style={{
+                      backgroundColor: '#0F62FE',
+                      color: '#FFFFFF',
+                      border: 'none',
+                      borderRadius: 'var(--rounded-full)',
+                      padding: '6px 14px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      cursor: isGeneratingJd ? 'wait' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    {isGeneratingJd ? (
+                      <>
+                        <RefreshCw size={13} className="spin-animate" />
+                        <span>Writing JD...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles size={13} />
+                        <span>Write JD with AI</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <textarea
+                  rows={6}
+                  value={jobDescription}
+                  onChange={e => setJobDescription(e.target.value)}
+                  placeholder="Enter Job Title above and click 'Write JD with AI' to automatically generate a full job description & required skills, or type manually..."
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--colors-hairline)',
+                    backgroundColor: '#FFFFFF',
+                    fontSize: '13px',
+                    lineHeight: 1.5,
+                    outline: 'none',
+                    boxSizing: 'border-box',
+                    resize: 'vertical'
                   }}
                 />
               </div>
@@ -929,6 +1065,111 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
                   {isSavingRubric ? 'Saving to Database...' : 'Save Rubric Weights'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* 3. Modal: View & Copy Job Description */}
+      {viewingJdVacancy && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundColor: 'rgba(15, 23, 42, 0.45)',
+          backdropFilter: 'blur(4px)',
+          zIndex: 1000,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '24px'
+        }}>
+          <div style={{
+            backgroundColor: '#FFFFFF',
+            borderRadius: '20px',
+            maxWidth: '680px',
+            width: '100%',
+            maxHeight: '85vh',
+            overflowY: 'auto',
+            boxShadow: '0 24px 60px rgba(0, 0, 0, 0.16)',
+            padding: '28px'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid var(--colors-hairline)', paddingBottom: '14px', marginBottom: '18px' }}>
+              <div>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--colors-accent)', textTransform: 'uppercase' }}>
+                  {viewingJdVacancy.department} · {viewingJdVacancy.location}
+                </div>
+                <h2 style={{ fontSize: '22px', fontWeight: 700, color: 'var(--colors-ink)', margin: '4px 0 0' }}>
+                  {viewingJdVacancy.title}
+                </h2>
+              </div>
+              <button
+                onClick={() => {
+                  setViewingJdVacancy(null);
+                  setCopiedJd(false);
+                }}
+                style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--colors-text-muted)' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div style={{
+              whiteSpace: 'pre-wrap',
+              fontSize: '14px',
+              lineHeight: 1.65,
+              color: 'var(--colors-ink)',
+              backgroundColor: '#F8F9FA',
+              border: '1px solid var(--colors-hairline)',
+              borderRadius: '12px',
+              padding: '18px',
+              marginBottom: '18px'
+            }}>
+              {viewingJdVacancy.jobDescription}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(viewingJdVacancy.jobDescription || '');
+                  setCopiedJd(true);
+                  setTimeout(() => setCopiedJd(false), 2000);
+                }}
+                style={{
+                  backgroundColor: '#EDF5FF',
+                  border: '1px solid #D0E2FF',
+                  color: '#0043CE',
+                  borderRadius: 'var(--rounded-full)',
+                  height: '38px',
+                  padding: '0 16px',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
+              >
+                {copiedJd ? <Check size={14} /> : <Copy size={14} />}
+                <span>{copiedJd ? 'Copied JD!' : 'Copy Job Description'}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setViewingJdVacancy(null);
+                  setCopiedJd(false);
+                }}
+                style={{
+                  backgroundColor: 'var(--colors-accent)',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: 'var(--rounded-full)',
+                  height: '38px',
+                  padding: '0 20px',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

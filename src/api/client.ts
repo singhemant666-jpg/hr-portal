@@ -123,6 +123,26 @@ class ApiClient {
     });
   }
 
+  public async generateJobDescription(params: {
+    title: string;
+    department?: string;
+    location?: string;
+    type?: string;
+    minExperienceYears?: number;
+    salaryRange?: string;
+  }): Promise<{
+    success: boolean;
+    jobDescription: string;
+    requiredSkills: string[];
+    preferredSkills: string[];
+    engine: string;
+  }> {
+    return this.request('/vacancies/generate-jd', {
+      method: 'POST',
+      body: JSON.stringify(params)
+    });
+  }
+
   public async updateVacancy(id: string, updates: Partial<Vacancy>): Promise<Vacancy> {
     return this.request(`/vacancies/${id}`, {
       method: 'PUT',
