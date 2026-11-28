@@ -66,6 +66,7 @@ export interface Candidate {
   photoUrl?: string;
   resumeFileName?: string;
   resumeFileSize?: string;
+  resumeUrl?: string;
   registeredAt: string;
   status: CandidateStatus;
   consents: ConsentRecord[];

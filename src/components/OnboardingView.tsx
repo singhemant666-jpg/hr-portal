@@ -27,7 +27,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
 
   const [joiningDate, setJoiningDate] = useState(existingRecord?.joiningDate || selectedCandidate?.earliestJoining || '');
   const [acceptedSalary, setAcceptedSalary] = useState<string | number>(existingRecord?.acceptedSalary || selectedCandidate?.agreedSalary || selectedCandidate?.expectedSalary || '');
-  const [hrRepresentative, setHrRepresentative] = useState(existingRecord?.hr || 'Sunita Rao (HR Manager)');
+  const [hrRepresentative, setHrRepresentative] = useState(existingRecord?.hr || '');
 
   // 15 Tasks
   const [taskStates, setTaskStates] = useState<Record<number, { status: string; remarks: string }>>(
@@ -43,34 +43,60 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   // Canvas Refs for signatures
   const employeeCanvasRef = useRef<HTMLCanvasElement>(null);
   const hrCanvasRef = useRef<HTMLCanvasElement>(null);
-  const [employeeSigDrawn, setEmployeeSigDrawn] = useState(false);
-  const [hrSigDrawn, setHrSigDrawn] = useState(false);
+  const [employeeSigDrawn, setEmployeeSigDrawn] = useState(!!existingRecord?.employeeSignature);
+  const [hrSigDrawn, setHrSigDrawn] = useState(!!existingRecord?.hrSignature);
   const [noticeMsg, setNoticeMsg] = useState<{ text: string; type: 'success' | 'warn' } | null>(null);
+
+  const drawSavedSignature = (canvas: HTMLCanvasElement | null, dataUrl?: string) => {
+    if (!canvas || !dataUrl) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const img = new Image();
+    img.onload = () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.clientWidth, canvas.clientHeight);
+    };
+    img.src = dataUrl;
+  };
 
   useEffect(() => {
     if (selectedCandidate) {
       const rec = onboardingRecords[selectedCandidate.id];
       setJoiningDate(rec?.joiningDate || selectedCandidate.earliestJoining || selectedCandidate.joiningDate || '');
       setAcceptedSalary(rec?.acceptedSalary || selectedCandidate.agreedSalary || selectedCandidate.expectedSalary || '');
-      setHrRepresentative(rec?.hr || 'Sunita Rao (HR Manager)');
+      setHrRepresentative(rec?.hr || '');
       setTaskStates(rec?.tasks || {});
       setPolicyAcknowledged(!!rec?.policyAcknowledged);
-      setEmployeeSignName(rec?.employeeSignName || selectedCandidate.name);
+      setEmployeeSignName(rec?.employeeSignName || selectedCandidate.name || '');
       setOnboardRemarks(rec?.remarks || '');
       setIsCompleted(!!rec?.completed);
 
       clearCanvas(employeeCanvasRef.current);
       clearCanvas(hrCanvasRef.current);
-      setEmployeeSigDrawn(false);
-      setHrSigDrawn(false);
+      if (rec?.employeeSignature) {
+        drawSavedSignature(employeeCanvasRef.current, rec.employeeSignature);
+        setEmployeeSigDrawn(true);
+      } else {
+        setEmployeeSigDrawn(false);
+      }
+      if (rec?.hrSignature) {
+        drawSavedSignature(hrCanvasRef.current, rec.hrSignature);
+        setHrSigDrawn(true);
+      } else {
+        setHrSigDrawn(false);
+      }
     }
-  }, [selectedCandidateId, onboardingRecords]);
+  }, [selectedCandidate?.id, onboardingRecords]);
 
-  // Setup signature drawing
+  // Setup signature drawing whenever candidate changes or canvas mounts
   useEffect(() => {
-    setupDrawing(employeeCanvasRef.current, () => setEmployeeSigDrawn(true));
-    setupDrawing(hrCanvasRef.current, () => setHrSigDrawn(true));
-  }, []);
+    const cleanEmp = setupDrawing(employeeCanvasRef.current, () => setEmployeeSigDrawn(true));
+    const cleanHr = setupDrawing(hrCanvasRef.current, () => setHrSigDrawn(true));
+    return () => {
+      if (cleanEmp) cleanEmp();
+      if (cleanHr) cleanHr();
+    };
+  }, [selectedCandidate?.id]);
 
   const setupDrawing = (canvas: HTMLCanvasElement | null, onDraw: () => void) => {
     if (!canvas) return;
@@ -78,8 +104,10 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
     if (!ctx) return;
 
     let drawing = false;
-    canvas.width = canvas.clientWidth * 2;
-    canvas.height = canvas.clientHeight * 2;
+    const width = canvas.clientWidth || 360;
+    const height = canvas.clientHeight || 90;
+    canvas.width = width * 2;
+    canvas.height = height * 2;
     ctx.scale(2, 2);
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
@@ -122,6 +150,15 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
     canvas.addEventListener('touchstart', start, { passive: false });
     canvas.addEventListener('touchmove', move, { passive: false });
     window.addEventListener('touchend', stop);
+
+    return () => {
+      canvas.removeEventListener('mousedown', start);
+      canvas.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', stop);
+      canvas.removeEventListener('touchstart', start);
+      canvas.removeEventListener('touchmove', move);
+      window.removeEventListener('touchend', stop);
+    };
   };
 
   const clearCanvas = (canvas: HTMLCanvasElement | null) => {
@@ -178,8 +215,12 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
       }
     }
 
-    const employeeSig = employeeCanvasRef.current?.toDataURL('image/png');
-    const hrSig = hrCanvasRef.current?.toDataURL('image/png');
+    const employeeSig = employeeSigDrawn
+      ? (employeeCanvasRef.current?.toDataURL('image/png') || existingRecord?.employeeSignature)
+      : undefined;
+    const hrSig = hrSigDrawn
+      ? (hrCanvasRef.current?.toDataURL('image/png') || existingRecord?.hrSignature)
+      : undefined;
 
     const record: OnboardingRecord = {
       candidateId: selectedCandidate.id,
@@ -330,6 +371,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
               type="text"
               value={hrRepresentative}
               onChange={(e) => setHrRepresentative(e.target.value)}
+              placeholder="Enter HR representative name"
               className="form-input"
             />
           </div>
@@ -337,14 +379,38 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
       </div>
 
       {/* Split: Left 15 Tasks | Right 11 Policies + Signatures */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '24px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: '24px', alignItems: 'start' }}>
         {/* Left: 15-Item Document & Asset Checklist */}
         <div className="carbon-card" style={{ padding: '24px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid var(--cds-hairline)', paddingBottom: '12px' }}>
-            <h3 style={{ fontSize: '18px', fontWeight: 400, color: 'var(--cds-ink)' }}>
-              Employee document & task checklist
-            </h3>
-            <span className="badge badge-blue">15 Steps</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid var(--cds-hairline)', paddingBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
+            <div>
+              <h3 style={{ fontSize: '18px', fontWeight: 400, color: 'var(--cds-ink)', margin: 0 }}>
+                Employee document & task checklist
+              </h3>
+              <div style={{ fontSize: '12px', color: 'var(--cds-ink-muted)', marginTop: '2px' }}>
+                {onboardingTasks.filter((_, i) => taskStates[i]?.status === 'Completed' || taskStates[i]?.status === 'Not Applicable').length} of {onboardingTasks.length} steps completed
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  const allDone: Record<number, { status: string; remarks: string }> = {};
+                  onboardingTasks.forEach((_, idx) => {
+                    allDone[idx] = {
+                      status: taskStates[idx]?.status === 'Not Applicable' ? 'Not Applicable' : 'Completed',
+                      remarks: taskStates[idx]?.remarks || ''
+                    };
+                  });
+                  setTaskStates(allDone);
+                }}
+                className="btn btn-secondary"
+                style={{ height: '28px', padding: '0 10px', fontSize: '11px' }}
+              >
+                Mark all complete
+              </button>
+              <span className="badge badge-blue">15 Steps</span>
+            </div>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', maxHeight: '700px', overflowY: 'auto', paddingRight: '6px' }}>
@@ -363,8 +429,8 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                     gap: '8px'
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+                    <div style={{ flex: 1 }}>
                       <div style={{ fontWeight: 600, fontSize: '14px', color: 'var(--cds-ink)' }}>
                         {idx + 1}. {task[0]}
                       </div>
@@ -378,11 +444,18 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                       onChange={(e) => handleTaskStatusChange(idx, e.target.value)}
                       className="form-select"
                       style={{
-                        width: '160px',
+                        width: '155px',
+                        flexShrink: 0,
                         height: '34px',
                         fontSize: '12px',
-                        backgroundColor: currentStatus === 'Completed' ? '#DEFBE6' : 'var(--cds-canvas)',
-                        color: currentStatus === 'Completed' ? '#0E6027' : 'var(--cds-ink)',
+                        fontWeight: 500,
+                        backgroundColor:
+                          currentStatus === 'Completed' ? '#DEFBE6' :
+                          currentStatus === 'Awaiting Employee' ? '#FFF8E1' :
+                          currentStatus === 'Not Applicable' ? '#F4F4F4' : 'var(--cds-canvas)',
+                        color:
+                          currentStatus === 'Completed' ? '#0E6027' :
+                          currentStatus === 'Awaiting Employee' ? '#8A6100' : 'var(--cds-ink)',
                         border: '1px solid var(--cds-hairline)'
                       }}
                     >
@@ -489,8 +562,10 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                 height: '90px',
                 backgroundColor: 'var(--cds-surface-1)',
                 border: '1px dashed var(--cds-ink-subtle)',
+                borderRadius: '8px',
                 cursor: 'crosshair',
-                display: 'block'
+                display: 'block',
+                touchAction: 'none'
               }}
             />
           </div>
@@ -520,8 +595,10 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                 height: '90px',
                 backgroundColor: 'var(--cds-surface-1)',
                 border: '1px dashed var(--cds-ink-subtle)',
+                borderRadius: '8px',
                 cursor: 'crosshair',
-                display: 'block'
+                display: 'block',
+                touchAction: 'none'
               }}
             />
           </div>
@@ -540,18 +617,21 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
             />
           </div>
 
-          <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', borderTop: '1px solid var(--cds-hairline)', paddingTop: '16px' }}>
+          <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', borderTop: '1px solid var(--cds-hairline)', paddingTop: '16px', flexWrap: 'wrap' }}>
             <button
               type="button"
               onClick={() => handleSave(false)}
               className="btn btn-secondary"
+              style={{ height: '40px', padding: '0 18px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
-              Save progress
+              <Save size={15} />
+              <span>Save progress</span>
             </button>
             <button
               type="button"
               onClick={() => handleSave(true)}
               className="btn btn-primary"
+              style={{ height: '40px', padding: '0 18px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <CheckCircle2 size={16} />
               <span>Complete onboarding</span>

@@ -791,6 +791,7 @@ export const App: React.FC = () => {
                   <LiveInterviewRecorder
                     candidate={activeInterviewCandidate}
                     interviewSession={activeInterviewSession}
+                    vacancy={vacancies.find(v => v.id === activeInterviewCandidate.jobId)}
                     language={language}
                     onSaveAssessment={handleSaveInterviewAssessment}
                   />

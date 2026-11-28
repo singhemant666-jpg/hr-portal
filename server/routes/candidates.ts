@@ -1,10 +1,13 @@
 import express from 'express';
+import path from 'path';
+import fs from 'fs';
 import { db } from '../data/db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { Candidate } from '../../src/types';
 import { runAiResumeScreening } from '../utils/aiResumeScreening';
 
 const router = express.Router();
+const uploadDir = path.resolve(__dirname, '../../uploads');
 
 // GET all candidates
 router.get('/', authenticate, (req, res) => {
@@ -30,6 +33,50 @@ router.get('/', authenticate, (req, res) => {
   }
 
   res.json(result);
+});
+
+// GET single candidate resume file
+router.get('/:id/resume', (req, res) => {
+  const id = req.params.id as string;
+  const candidate = db.candidates.find(c => c.id === id);
+  if (!candidate) return res.status(404).json({ error: 'Candidate not found' });
+
+  if (fs.existsSync(uploadDir)) {
+    // 1. Direct match by resumeUrl
+    if (candidate.resumeUrl) {
+      const fileBase = path.basename(candidate.resumeUrl);
+      const urlPath = path.join(uploadDir, fileBase);
+      if (fs.existsSync(urlPath)) {
+        return res.sendFile(urlPath);
+      }
+    }
+
+    // 2. Direct match by resumeFileName
+    if (candidate.resumeFileName) {
+      const directPath = path.join(uploadDir, path.basename(candidate.resumeFileName));
+      if (fs.existsSync(directPath)) {
+        return res.sendFile(directPath);
+      }
+    }
+
+    // 3. Fallback: match by file size in MB (e.g. "3.84 MB") or single uploaded file
+    const files = fs.readdirSync(uploadDir).filter(f => /\.(pdf|docx?|txt)$/i.test(f));
+    if (candidate.resumeFileSize && files.length > 0) {
+      const targetMb = parseFloat(candidate.resumeFileSize);
+      if (!isNaN(targetMb)) {
+        const matched = files.find(f => {
+          const stats = fs.statSync(path.join(uploadDir, f));
+          const mb = stats.size / (1024 * 1024);
+          return Math.abs(mb - targetMb) < 0.05;
+        });
+        if (matched) {
+          return res.sendFile(path.join(uploadDir, matched));
+        }
+      }
+    }
+  }
+
+  return res.status(404).json({ error: 'Resume file not found on server' });
 });
 
 // GET single candidate by ID with associated records

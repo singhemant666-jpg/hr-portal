@@ -569,10 +569,10 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
                   className="form-select"
                   style={{ height: '42px', fontSize: '14px' }}
                 >
-                  {/* Vacancies from database first */}
-                  {vacancies && vacancies.length > 0 && (
+                  {/* Vacancies from database first (Active only) */}
+                  {vacancies && vacancies.filter(v => v.status === 'Active').length > 0 && (
                     <optgroup label="Active Clinic Openings">
-                      {vacancies.map(v => (
+                      {vacancies.filter(v => v.status === 'Active').map(v => (
                         <option key={v.id} value={v.title}>{v.title} ({v.department})</option>
                       ))}
                     </optgroup>

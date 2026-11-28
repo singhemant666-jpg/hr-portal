@@ -195,27 +195,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
         </div>
-        {/* Register Candidate CTA Button */}
-        {!isCandidate && (
-          <div style={{ padding: '0 4px 16px' }}>
-            <button
-              onClick={onOpenRegisterCandidate}
-              className="btn btn-primary"
-              style={{
-                width: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-                height: '40px',
-                fontSize: '13px'
-              }}
-            >
-              <Plus size={16} />
-              <span>Register candidate</span>
-            </button>
-          </div>
-        )}
 
         <div style={{
           fontSize: '11px',

@@ -36,6 +36,7 @@ function computeScreeningCacheKey(
     requiredSkills: vacancy?.requiredSkills || [],
     preferredSkills: vacancy?.preferredSkills || [],
     minExp: vacancy?.minExperienceYears ?? 2,
+    weights: vacancy?.weights || {},
     education: candidate.education || '',
     license: candidate.license || '',
     employer: candidate.employer || '',
@@ -209,6 +210,7 @@ TARGET ROLE & VACANCY BENCHMARKS:
 - Minimum Experience Required: ${benchmark.minExp} years
 - Expected Education: ${benchmark.expectedEducation}
 - Credential / Registration Requirement: ${benchmark.licenseRequirement}
+- Configured HR Rubric Priority Weights: ${vacancy?.weights ? JSON.stringify(vacancy.weights) : 'Standard balanced rubric'}
 
 CANDIDATE SUBMITTED PROFILE:
 - Name: ${candidate.name || 'Unknown'}

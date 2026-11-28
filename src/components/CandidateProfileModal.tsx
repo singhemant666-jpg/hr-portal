@@ -118,19 +118,19 @@ export const CandidateProfileModal: React.FC<CandidateProfileModalProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button
               onClick={() => onOpenResumeScreening(candidate)}
-              className="btn btn-tertiary"
-              style={{ height: '36px', padding: '0 12px', fontSize: '13px' }}
+              className="btn btn-secondary"
+              style={{ height: '36px', padding: '0 14px', fontSize: '13px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <FileText size={14} />
               <span>Resume AI</span>
             </button>
             <button
               onClick={() => onOpenLiveInterview(candidate)}
-              className="btn btn-tertiary"
-              style={{ height: '36px', padding: '0 12px', fontSize: '13px' }}
+              className="btn btn-secondary"
+              style={{ height: '36px', padding: '0 14px', fontSize: '13px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <Video size={14} />
               <span>Interview room</span>
@@ -138,7 +138,7 @@ export const CandidateProfileModal: React.FC<CandidateProfileModalProps> = ({
             <button
               onClick={() => onOpenOfferLetter(candidate)}
               className="btn btn-primary"
-              style={{ height: '36px', padding: '0 12px', fontSize: '13px' }}
+              style={{ height: '36px', padding: '0 14px', fontSize: '13px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <Award size={14} />
               <span>Offer letter</span>
@@ -146,21 +146,40 @@ export const CandidateProfileModal: React.FC<CandidateProfileModalProps> = ({
           </div>
         </div>
 
-        {/* Carbon Tab Strip */}
-        <div style={{ display: 'flex', borderBottom: '1px solid var(--cds-hairline)', marginBottom: '20px' }}>
-          {(['overview', 'resume', 'interview', 'offers', 'consents'] as const).map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab)}
-              className={`carbon-tab-item ${activeTab === tab ? 'carbon-tab-item-active' : ''}`}
-            >
-              {tab === 'consents' ? 'DPDP Consents & Audit' : tab}
-            </button>
-          ))}
+        {/* Clean Tab Strip */}
+        <div style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--cds-hairline)', marginBottom: '20px' }}>
+          {(['overview', 'resume', 'interview', 'offers', 'consents'] as const).map((tab) => {
+            const isActive = activeTab === tab;
+            const label =
+              tab === 'overview' ? 'Overview' :
+              tab === 'resume' ? 'Resume' :
+              tab === 'interview' ? 'Interview' :
+              tab === 'offers' ? 'Offers' : 'Consents & Audit';
+            return (
+              <button
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                style={{
+                  padding: '10px 16px',
+                  border: 'none',
+                  borderBottom: isActive ? '2px solid var(--cds-primary, #0F62FE)' : '2px solid transparent',
+                  backgroundColor: 'transparent',
+                  color: isActive ? 'var(--cds-primary, #0F62FE)' : 'var(--cds-ink-muted)',
+                  fontWeight: isActive ? 600 : 500,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  marginBottom: '-1px',
+                  transition: 'color 0.15s ease'
+                }}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
 
         {/* Tab Body */}
-        <div style={{ flex: 1, overflowY: 'auto' }}>
+        <div style={{ flex: 1, overflowY: 'auto', paddingBottom: '12px' }}>
           {activeTab === 'overview' && (
             <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '20px' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -186,11 +205,38 @@ export const CandidateProfileModal: React.FC<CandidateProfileModalProps> = ({
                       <strong style={{ color: 'var(--cds-ink-muted)' }}>Relevant experience:</strong> {candidate.experienceYears} Years
                     </div>
                     <div>
-                      <strong style={{ color: 'var(--cds-ink-muted)' }}>Expected compensation:</strong> {candidate.expectedSalary}
+                      <strong style={{ color: 'var(--cds-ink-muted)' }}>Expected compensation:</strong>{' '}
+                      {candidate.expectedSalary
+                        ? (String(candidate.expectedSalary).startsWith('₹')
+                            ? candidate.expectedSalary
+                            : `₹${Number(candidate.expectedSalary).toLocaleString('en-IN')} / month`)
+                        : 'Not specified'}
                     </div>
                     <div>
                       <strong style={{ color: 'var(--cds-ink-muted)' }}>Notice period:</strong> {candidate.noticePeriodDays} Days
                     </div>
+                    {candidate.resumeFileName && (
+                      <div style={{ marginTop: '6px' }}>
+                        <a
+                          href={candidate.resumeUrl || `/api/candidates/${candidate.id}/resume`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-secondary"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            height: '34px',
+                            padding: '0 12px',
+                            fontSize: '12px',
+                            textDecoration: 'none'
+                          }}
+                        >
+                          <FileText size={14} color="var(--cds-primary)" />
+                          <span>View Resume ({candidate.resumeFileName})</span>
+                        </a>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -220,9 +266,15 @@ export const CandidateProfileModal: React.FC<CandidateProfileModalProps> = ({
                     <div style={{ fontWeight: 600, color: 'var(--cds-ink)' }}>Resume AI screened</div>
                     <div style={{ color: 'var(--cds-ink-muted)' }}>Match score: {candidate.resumeScore || 0}%</div>
                   </div>
-                  <div style={{ borderLeft: '2px solid var(--cds-ink-subtle)', paddingLeft: '10px' }}>
-                    <div style={{ fontWeight: 600, color: 'var(--cds-ink)' }}>Interview scheduled</div>
-                    <div style={{ color: 'var(--cds-ink-muted)' }}>Panel: Dr. Sameer Patel (Clinical Director)</div>
+                  <div style={{ borderLeft: `2px solid ${interviewSession ? 'var(--cds-semantic-success)' : 'var(--cds-ink-subtle)'}`, paddingLeft: '10px' }}>
+                    <div style={{ fontWeight: 600, color: 'var(--cds-ink)' }}>
+                      {interviewSession ? `Interview ${interviewSession.status || 'Completed'}` : 'Interview pending'}
+                    </div>
+                    <div style={{ color: 'var(--cds-ink-muted)' }}>
+                      {interviewSession
+                        ? `${interviewSession.interviewerName ? `Panel: ${interviewSession.interviewerName}` : 'Assessment recorded'}${candidate.interviewScore ? ` · Score: ${candidate.interviewScore}%` : ''}`
+                        : 'Awaiting Stage 2 interview assessment'}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -230,16 +282,50 @@ export const CandidateProfileModal: React.FC<CandidateProfileModalProps> = ({
           )}
 
           {activeTab === 'resume' && (
-            <div className="carbon-card carbon-card-surface" style={{ padding: '20px' }}>
-              <h4 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--cds-ink)', marginBottom: '8px' }}>
-                Attached resume: {candidate.resumeFileName} ({candidate.resumeFileSize})
-              </h4>
-              <p style={{ fontSize: '13px', color: 'var(--cds-ink-muted)', marginBottom: '14px' }}>
-                Extracted via OCR and document parser with evidence linkage.
-              </p>
-              <button onClick={() => onOpenResumeScreening(candidate)} className="btn btn-secondary">
-                View explainable breakdown
-              </button>
+            <div className="carbon-card carbon-card-surface" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                <div>
+                  <h4 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--cds-ink)', margin: 0 }}>
+                    Attached resume: {candidate.resumeFileName || 'Resume.pdf'} {candidate.resumeFileSize ? `(${candidate.resumeFileSize})` : ''}
+                  </h4>
+                  <p style={{ fontSize: '13px', color: 'var(--cds-ink-muted)', margin: '4px 0 0' }}>
+                    Preview, download, or inspect the AI screening breakdown.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <a
+                    href={candidate.resumeUrl || `/api/candidates/${candidate.id}/resume`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-primary"
+                    style={{ height: '36px', padding: '0 14px', fontSize: '13px', display: 'inline-flex', alignItems: 'center', gap: '6px', textDecoration: 'none' }}
+                  >
+                    <FileText size={14} />
+                    <span>Open / Download Resume</span>
+                  </a>
+                  <button
+                    onClick={() => onOpenResumeScreening(candidate)}
+                    className="btn btn-secondary"
+                    style={{ height: '36px', padding: '0 14px', fontSize: '13px' }}
+                  >
+                    View AI Breakdown
+                  </button>
+                </div>
+              </div>
+
+              {(candidate.resumeFileName || '').toLowerCase().endsWith('.pdf') && (
+                <iframe
+                  src={candidate.resumeUrl || `/api/candidates/${candidate.id}/resume`}
+                  title={`${candidate.name} Resume`}
+                  style={{
+                    width: '100%',
+                    height: '380px',
+                    border: '1px solid var(--cds-hairline)',
+                    borderRadius: '8px',
+                    backgroundColor: '#FFFFFF'
+                  }}
+                />
+              )}
             </div>
           )}
 

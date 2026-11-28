@@ -3,7 +3,8 @@ import {
   Candidate, 
   InterviewSession, 
   ScorecardRating, 
-  Language 
+  Language,
+  Vacancy 
 } from '../types';
 import { questionsCommon, questionMap } from '../mockData';
 import { translations } from '../i18n';
@@ -31,6 +32,7 @@ import {
 interface LiveInterviewRecorderProps {
   candidate: Candidate;
   interviewSession?: InterviewSession | null;
+  vacancy?: Vacancy;
   language: Language;
   onSaveAssessment: (
     candidateId: string, 
@@ -43,6 +45,7 @@ interface LiveInterviewRecorderProps {
 export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
   candidate,
   interviewSession,
+  vacancy,
   language,
   onSaveAssessment
 }) => {
@@ -135,8 +138,32 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
 
   const calculateInterviewTotal = () => {
     const ratings = [rateComm, rateKnowledge, rateProf, rateProblem, rateFit, rateOverall];
-    const sum = ratings.reduce((a, b) => a + (b || 3), 0);
-    return Math.round((sum / (ratings.length * 5)) * 100 * 10) / 10;
+    if (ratings.every(r => !r || r === 0)) return 0;
+
+    if (vacancy?.weights) {
+      const w = vacancy.weights;
+      const norm = (val: number) => (val > 1 ? val / 100 : val);
+      const wTech = norm(w.technicalKnowledge || 0.3);
+      const wProb = norm(w.problemSolving || 0.2);
+      const wComm = norm(w.communication || 0.1);
+      const wCult = norm(w.culturalFit || 0.1);
+      const wRest = Math.max(0.1, norm(w.resumeMatch || 0.3));
+
+      const weightedSum =
+        (rateKnowledge / 5) * wTech +
+        (rateProblem / 5) * wProb +
+        (rateComm / 5) * wComm +
+        (rateFit / 5) * wCult +
+        (((rateProf + rateOverall) / 2) / 5) * wRest;
+
+      const totalWeight = wTech + wProb + wComm + wCult + wRest;
+      return Math.round((weightedSum / totalWeight) * 100 * 10) / 10;
+    }
+
+    const rated = ratings.filter(r => r > 0);
+    if (rated.length === 0) return 0;
+    const sum = rated.reduce((a, b) => a + b, 0);
+    return Math.round((sum / (rated.length * 5)) * 100 * 10) / 10;
   };
 
   const handleSubmitAssessment = (e: React.FormEvent) => {

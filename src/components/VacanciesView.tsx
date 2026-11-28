@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Vacancy, Language } from '../types';
 import { translations } from '../i18n';
 import { api } from '../api/client';
@@ -6,7 +6,7 @@ import {
   Briefcase, 
   Plus, 
   MapPin, 
-  DollarSign, 
+  IndianRupee, 
   Award, 
   X, 
   Check, 
@@ -17,7 +17,9 @@ import {
   Sparkles,
   RefreshCw,
   FileText,
-  Copy
+  Copy,
+  Search,
+  Power
 } from 'lucide-react';
 
 interface VacanciesViewProps {
@@ -34,6 +36,39 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
   onUpdateVacancy
 }) => {
   const t = translations[language];
+
+  // Search & Filter State
+  const [searchQuery, setSearchQuery] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Active' | 'Closed'>('All');
+
+  const uniqueDepartments = useMemo(() => {
+    const depts = new Set<string>();
+    vacancies.forEach(v => { if (v.department) depts.add(v.department); });
+    return Array.from(depts);
+  }, [vacancies]);
+
+  const filteredVacancies = useMemo(() => {
+    return vacancies.filter(v => {
+      if (statusFilter !== 'All' && v.status !== statusFilter) return false;
+      if (departmentFilter !== 'All' && v.department !== departmentFilter) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const matchTitle = v.title?.toLowerCase().includes(q);
+        const matchId = v.id?.toLowerCase().includes(q);
+        const matchDept = v.department?.toLowerCase().includes(q);
+        const matchSkills = (v.requiredSkills || []).some(s => s.toLowerCase().includes(q));
+        if (!matchTitle && !matchId && !matchDept && !matchSkills) return false;
+      }
+      return true;
+    });
+  }, [vacancies, searchQuery, departmentFilter, statusFilter]);
+
+  const handleToggleStatus = async (vacancy: Vacancy) => {
+    if (!onUpdateVacancy) return;
+    const nextStatus: Vacancy['status'] = vacancy.status === 'Active' ? 'Closed' : 'Active';
+    await onUpdateVacancy(vacancy.id, { status: nextStatus });
+  };
 
   // Modal States
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -221,7 +256,7 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
             {t.nav.vacancies}
           </h1>
           <p style={{ fontSize: '14px', color: 'var(--colors-text-muted)', marginTop: '6px', maxWidth: '700px' }}>
-            Manage active clinical and operational vacancies, competency requirements, salary bands, and configurable candidate scoring rubric weights.
+            Manage active and closed clinic vacancies, salary bands in INR, job descriptions, and candidate scoring weightage.
           </p>
         </div>
 
@@ -250,8 +285,104 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
         </button>
       </div>
 
+      {/* Search & Filter Toolbar */}
+      {vacancies.length > 0 && (
+        <div style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '12px',
+          alignItems: 'center',
+          backgroundColor: 'var(--colors-canvas)',
+          border: '1px solid var(--colors-hairline)',
+          borderRadius: 'var(--rounded-md)',
+          padding: '14px 18px'
+        }}>
+          <div style={{ flex: '1 1 280px', position: 'relative', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ position: 'relative', flex: 1 }}>
+              <Search size={15} color="var(--colors-text-muted)" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Search vacancies by job title, ID, department, or skill..."
+                style={{
+                  width: '100%',
+                  height: '38px',
+                  paddingLeft: '36px',
+                  paddingRight: '12px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--colors-hairline)',
+                  backgroundColor: 'var(--colors-field)',
+                  fontSize: '13px',
+                  outline: 'none',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setSearchQuery(searchQuery.trim())}
+              style={{
+                height: '38px',
+                padding: '0 16px',
+                borderRadius: '10px',
+                border: 'none',
+                backgroundColor: 'var(--colors-accent)',
+                color: '#FFFFFF',
+                fontSize: '13px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}
+            >
+              <Search size={14} />
+              <span>Search</span>
+            </button>
+          </div>
+
+          <select
+            value={departmentFilter}
+            onChange={e => setDepartmentFilter(e.target.value)}
+            style={{
+              height: '38px',
+              padding: '0 12px',
+              borderRadius: '10px',
+              border: '1px solid var(--colors-hairline)',
+              backgroundColor: 'var(--colors-field)',
+              fontSize: '13px',
+              outline: 'none'
+            }}
+          >
+            <option value="All">All Departments</option>
+            {uniqueDepartments.map(d => (
+              <option key={d} value={d}>{d}</option>
+            ))}
+          </select>
+
+          <select
+            value={statusFilter}
+            onChange={e => setStatusFilter(e.target.value as any)}
+            style={{
+              height: '38px',
+              padding: '0 12px',
+              borderRadius: '10px',
+              border: '1px solid var(--colors-hairline)',
+              backgroundColor: 'var(--colors-field)',
+              fontSize: '13px',
+              outline: 'none'
+            }}
+          >
+            <option value="All">All Statuses</option>
+            <option value="Active">Active Only</option>
+            <option value="Closed">Deactivated / Closed</option>
+          </select>
+        </div>
+      )}
+
       {/* Vacancies Grid */}
-      {vacancies.length === 0 ? (
+      {filteredVacancies.length === 0 ? (
         <div style={{
           backgroundColor: 'var(--colors-canvas)',
           border: '1px solid var(--colors-hairline)',
@@ -276,13 +407,23 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
             <Briefcase size={28} />
           </div>
           <h3 style={{ fontSize: '20px', fontWeight: 650, color: 'var(--colors-ink)', margin: 0 }}>
-            No Active Job Vacancies
+            {vacancies.length > 0 ? 'No Matching Vacancies' : 'No Active Job Vacancies'}
           </h3>
           <p style={{ fontSize: '14px', color: 'var(--colors-text-muted)', margin: 0, maxWidth: '460px', lineHeight: 1.5 }}>
-            The database is clean and ready for real use. Publish your clinic's open requisitions to begin accepting candidate applications and AI rubric screening.
+            {vacancies.length > 0
+              ? 'No vacancies matched your current search or filter criteria.'
+              : 'The database is clean and ready for real use. Publish your clinic\'s open requisitions to begin accepting candidate applications and AI screening.'}
           </p>
           <button
-            onClick={() => setIsCreateModalOpen(true)}
+            onClick={() => {
+              if (vacancies.length > 0) {
+                setSearchQuery('');
+                setDepartmentFilter('All');
+                setStatusFilter('All');
+              } else {
+                setIsCreateModalOpen(true);
+              }
+            }}
             style={{
               marginTop: '12px',
               backgroundColor: 'var(--colors-accent)',
@@ -299,13 +440,19 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
               gap: '8px'
             }}
           >
-            <Plus size={16} />
-            <span>Create First Vacancy</span>
+            {vacancies.length > 0 ? (
+              <span>Reset Search & Filters</span>
+            ) : (
+              <>
+                <Plus size={16} />
+                <span>Create First Vacancy</span>
+              </>
+            )}
           </button>
         </div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(420px, 1fr))', gap: '24px' }}>
-          {vacancies.map((vacancy) => {
+          {filteredVacancies.map((vacancy) => {
             const w = vacancy.weights || { resumeMatch: 0.3, technicalKnowledge: 0.3, problemSolving: 0.2 };
             const pResume = Math.round((w.resumeMatch > 1 ? w.resumeMatch : w.resumeMatch * 100));
             const pTech = Math.round((w.technicalKnowledge > 1 ? w.technicalKnowledge : w.technicalKnowledge * 100));
@@ -322,7 +469,8 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  transition: 'border-color 0.15s ease'
+                  opacity: vacancy.status === 'Closed' ? 0.75 : 1,
+                  transition: 'border-color 0.15s ease, opacity 0.15s ease'
                 }}
               >
                 <div>
@@ -342,12 +490,12 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
                     <span style={{
                       fontSize: '12px',
                       fontWeight: 600,
-                      color: vacancy.status === 'Active' ? '#198038' : '#B28600',
-                      backgroundColor: vacancy.status === 'Active' ? '#DEFBE6' : '#FEF3D6',
+                      color: vacancy.status === 'Active' ? '#198038' : '#DA1E28',
+                      backgroundColor: vacancy.status === 'Active' ? '#DEFBE6' : '#FFF1F1',
                       padding: '3px 10px',
                       borderRadius: 'var(--rounded-full)'
                     }}>
-                      {vacancy.status}
+                      {vacancy.status === 'Closed' ? 'Deactivated' : vacancy.status}
                     </span>
                   </div>
 
@@ -365,8 +513,12 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
                       <span>{vacancy.location}</span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <DollarSign size={15} color="var(--colors-accent)" />
-                      <span style={{ color: 'var(--colors-ink)', fontWeight: 600 }}>{vacancy.salaryRange}</span>
+                      <IndianRupee size={15} color="var(--colors-accent)" />
+                      <span style={{ color: 'var(--colors-ink)', fontWeight: 600 }}>
+                        {vacancy.salaryRange?.trim().startsWith('₹')
+                          ? vacancy.salaryRange
+                          : `₹${vacancy.salaryRange}`}
+                      </span>
                     </div>
                   </div>
 
@@ -405,7 +557,7 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
                   }}>
                     <div style={{ fontWeight: 650, color: 'var(--colors-ink)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <Award size={14} color="var(--colors-accent)" />
-                      <span>Configured Evaluation Rubric</span>
+                      <span>Scoring Weightage</span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--colors-text-muted)', fontSize: '12px' }}>
                       <span>Resume: <strong style={{ color: 'var(--colors-ink)' }}>{pResume}%</strong></span>
@@ -426,7 +578,7 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
                   color: 'var(--colors-text-muted)'
                 }}>
                   <span>Closing: {vacancy.closingDate}</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     {vacancy.jobDescription && (
                       <button
                         onClick={() => setViewingJdVacancy(vacancy)}
@@ -467,7 +619,26 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
                       onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
                     >
                       <Sliders size={13} />
-                      <span>Configure rubric</span>
+                      <span>Scoring Criteria</span>
+                    </button>
+                    <button
+                      onClick={() => handleToggleStatus(vacancy)}
+                      style={{
+                        backgroundColor: vacancy.status === 'Active' ? '#FFF1F1' : '#DEFBE6',
+                        border: vacancy.status === 'Active' ? '1px solid #FFD7D9' : '1px solid #A7F0BA',
+                        color: vacancy.status === 'Active' ? '#DA1E28' : '#198038',
+                        borderRadius: 'var(--rounded-full)',
+                        padding: '6px 12px',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '5px'
+                      }}
+                    >
+                      <Power size={13} />
+                      <span>{vacancy.status === 'Active' ? 'Deactivate' : 'Activate'}</span>
                     </button>
                   </div>
                 </div>
@@ -899,7 +1070,7 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
             }}>
               <div>
                 <div style={{ fontSize: '12px', color: 'var(--colors-accent)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  {selectedVacancyForRubric.id} Rubric Weights
+                  {selectedVacancyForRubric.id} Scoring Weightage
                 </div>
                 <h2 style={{ fontSize: '20px', fontWeight: 650, color: 'var(--colors-ink)', margin: '4px 0 0' }}>
                   {selectedVacancyForRubric.title}
@@ -1062,7 +1233,7 @@ export const VacanciesView: React.FC<VacanciesViewProps> = ({
                     cursor: (isSavingRubric || rubricTotal !== 100) ? 'not-allowed' : 'pointer'
                   }}
                 >
-                  {isSavingRubric ? 'Saving to Database...' : 'Save Rubric Weights'}
+                  {isSavingRubric ? 'Saving to Database...' : 'Save Scoring Weights'}
                 </button>
               </div>
             </div>
