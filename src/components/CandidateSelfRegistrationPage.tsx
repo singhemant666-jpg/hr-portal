@@ -192,6 +192,18 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
       );
       const assignedJobId = matchedVacancy?.id || vacancies?.[0]?.id || 'MPC-JOB-01';
 
+      // Upload resume file first so its server URL is saved on the candidate
+      let uploadedResumeUrl: string | undefined;
+      if (resumeFile) {
+        const uploadRes = await api.uploadResume(resumeFile).catch(err => {
+          console.warn('[Self-Reg] Resume async upload notice:', err);
+          return null;
+        });
+        if (uploadRes?.fileUrl) {
+          uploadedResumeUrl = uploadRes.fileUrl;
+        }
+      }
+
       const newCandidate: Candidate = {
         id: candidateId,
         name: name.trim(),
@@ -216,6 +228,7 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
         photoUrl: photoDataUrl || undefined,
         resumeFileName: resumeFileName || 'Candidate_Resume.pdf',
         resumeFileSize: resumeFileSize || '1.1 MB',
+        resumeUrl: uploadedResumeUrl,
         registeredAt: new Date().toISOString().slice(0, 10),
         status: 'Registered',
         consents: [
@@ -225,13 +238,6 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
         ],
         updated: new Date().toISOString().slice(0, 10)
       };
-
-      // Upload resume file if present
-      if (resumeFile) {
-        await api.uploadResume(resumeFile).catch(err => {
-          console.warn('[Self-Reg] Resume async upload notice:', err);
-        });
-      }
 
       // Register candidate via API
       const registered = await api.registerCandidate(newCandidate);

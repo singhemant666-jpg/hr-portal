@@ -114,13 +114,18 @@ router.post('/screen/:candidateId', authenticate, async (req: AuthRequest, res) 
     const vacancyId = req.body.vacancyId || candidate.jobId;
     const vacancy = db.vacancies.find(v => v.id === vacancyId) || db.vacancies[0];
 
-    // Check if candidate has an actual file in uploads/
+    // Check if candidate has an actual file in uploads/ (prefer resumeUrl, fallback to resumeFileName)
     let extractedDoc = undefined;
-    if (candidate.resumeFileName) {
-      const possiblePath = path.join(uploadDir, candidate.resumeFileName);
+    const fileCandidates = [
+      candidate.resumeUrl ? path.basename(candidate.resumeUrl) : '',
+      candidate.resumeFileName ? path.basename(candidate.resumeFileName) : ''
+    ].filter(Boolean);
+    for (const fname of fileCandidates) {
+      const possiblePath = path.join(uploadDir, fname);
       if (fs.existsSync(possiblePath)) {
         try {
           extractedDoc = await extractTextFromFile(possiblePath);
+          break;
         } catch (e: any) {
           console.warn('[Screening Route] Could not extract from file, using profile data:', e?.message);
         }
@@ -209,6 +214,7 @@ router.post('/upload-and-screen', authenticate, upload.single('resume'), async (
 
       candidate = db.updateCandidate(candidate.id, {
         resumeFileName: req.file.originalname,
+        resumeUrl: fileUrl,
         resumeFileSize: `${(req.file.size / (1024 * 1024)).toFixed(2)} MB`,
         resumeScore: newResumeScore,
         overallScore

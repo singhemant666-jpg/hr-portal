@@ -5,6 +5,7 @@ import { db } from '../data/db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { Candidate } from '../../src/types';
 import { runAiResumeScreening } from '../utils/aiResumeScreening';
+import { extractTextFromFile } from '../utils/resumeExtractor';
 
 const router = express.Router();
 const uploadDir = path.resolve(__dirname, '../../uploads');
@@ -126,6 +127,7 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
     skills: Array.isArray(body.skills) ? body.skills : ['Clinical Assessment', 'Patient Management'],
     photoUrl: body.photoUrl || undefined,
     resumeFileName: body.resumeFileName || 'Resume.pdf',
+    resumeUrl: body.resumeUrl || undefined,
     resumeFileSize: body.resumeFileSize || '1.2 MB',
     resumeScore: body.resumeScore || undefined,
     interviewScore: body.interviewScore || undefined,
@@ -143,12 +145,29 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
   // Find linked vacancy
   const linkedVacancy = db.vacancies.find(v => v.id === newCandidate.jobId) || db.vacancies[0];
 
+  // Extract uploaded resume text if available
+  let extractedDoc = undefined;
+  const candidateFileRef = newCandidate.resumeUrl
+    ? path.basename(newCandidate.resumeUrl)
+    : (newCandidate.resumeFileName ? path.basename(newCandidate.resumeFileName) : '');
+  if (candidateFileRef) {
+    const filePath = path.join(uploadDir, candidateFileRef);
+    if (fs.existsSync(filePath)) {
+      try {
+        extractedDoc = await extractTextFromFile(filePath);
+      } catch (e: any) {
+        console.warn('[Candidates Post] Could not extract uploaded CV text:', e?.message);
+      }
+    }
+  }
+
   // Run AI resume screening
   let screeningResult;
   try {
     screeningResult = await runAiResumeScreening({
       candidate: newCandidate,
-      vacancy: linkedVacancy
+      vacancy: linkedVacancy,
+      document: extractedDoc
     });
   } catch (e: any) {
     console.warn('[Candidates Post] Screening error, fallback to baseline:', e?.message);

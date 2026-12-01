@@ -39,11 +39,13 @@ app.use(helmet({
       fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
       imgSrc: ["'self'", "data:", "blob:", "http:", "https:"],
       connectSrc: ["'self'", "http:", "https:", "ws:", "wss:"],
-      mediaSrc: ["'self'", "data:", "blob:"],
-      objectSrc: ["'none'"]
+      mediaSrc: ["'self'", "data:", "blob:", "http:", "https:"],
+      objectSrc: ["'none'"],
+      upgradeInsecureRequests: null
     }
   },
-  crossOriginEmbedderPolicy: false
+  crossOriginEmbedderPolicy: false,
+  crossOriginResourcePolicy: { policy: 'cross-origin' }
 }));
 
 // 2. Gzip / Brotli Compression

@@ -91,7 +91,7 @@ export const CandidateRegistrationModal: React.FC<CandidateRegistrationModalProp
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !phone.trim() || !expectedSalary) {
       setErrorMsg('Please complete all required fields (*).');
@@ -117,6 +117,17 @@ export const CandidateRegistrationModal: React.FC<CandidateRegistrationModalProp
     );
     const assignedJobId = matchedVacancy?.id || vacancies?.[0]?.id || 'MPC-JOB-01';
 
+    let uploadedResumeUrl: string | undefined;
+    if (resumeFile) {
+      const uploadRes = await api.uploadResume(resumeFile).catch((err: any) => {
+        console.warn('[Intake] Async resume upload warning:', err);
+        return null;
+      });
+      if (uploadRes?.fileUrl) {
+        uploadedResumeUrl = uploadRes.fileUrl;
+      }
+    }
+
     const newCandidate: Candidate = {
       id: candidateId,
       name: name.trim(),
@@ -141,6 +152,7 @@ export const CandidateRegistrationModal: React.FC<CandidateRegistrationModalProp
       photoUrl: photoDataUrl || 'https://images.unsplash.com/photo-1594824813576-4654030d9501?auto=format&fit=crop&w=400&q=80',
       resumeFileName: resumeFileName || 'Candidate_Resume.pdf',
       resumeFileSize: resumeFileSize || '1.1 MB',
+      resumeUrl: uploadedResumeUrl,
       registeredAt: new Date().toISOString().slice(0, 10),
       status: 'Registered',
       consents: [
@@ -150,12 +162,6 @@ export const CandidateRegistrationModal: React.FC<CandidateRegistrationModalProp
       ],
       updated: new Date().toISOString().slice(0, 10)
     };
-
-    if (resumeFile) {
-      api.uploadResume(resumeFile).catch((err: any) => {
-        console.warn('[Intake] Async resume upload warning:', err);
-      });
-    }
 
     onRegister(newCandidate);
     onClose();

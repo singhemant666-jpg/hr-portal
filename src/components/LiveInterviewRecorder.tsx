@@ -486,28 +486,29 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
               </span>
             </div>
             <div style={{ fontSize: '13px', color: 'var(--colors-text-muted)', marginTop: '6px' }}>
-              Expected Salary: <strong style={{ color: 'var(--colors-ink)' }}>₹{Number(candidate.expectedSalary).toLocaleString('en-IN')}/mo</strong> · Notice Period: <strong>{candidate.noticePeriodDays || '30 days'}</strong>
+              Expected Salary: <strong style={{ color: 'var(--colors-ink)' }}>₹{Number(candidate.expectedSalary).toLocaleString('en-IN')}/mo</strong> · Notice Period: <strong>{candidate.noticePeriodDays ? (String(candidate.noticePeriodDays).toLowerCase().includes('day') ? candidate.noticePeriodDays : `${candidate.noticePeriodDays} days`) : '30 days'}</strong>
             </div>
           </div>
         </div>
 
-        {/* DPDP Consent Pill */}
+        {/* Stage Pill */}
         <div style={{
           display: 'flex',
           alignItems: 'center',
-          gap: '10px',
-          backgroundColor: '#DEFBE6',
-          border: '1px solid #A7F0BA',
+          gap: '8px',
+          backgroundColor: '#EDF5FF',
+          border: '1px solid #B3D4FF',
           borderRadius: 'var(--rounded-full)',
-          padding: '8px 18px'
+          padding: '8px 16px',
+          whiteSpace: 'nowrap'
         }}>
-          <ShieldCheck size={18} color="#198038" />
+          <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#0F62FE' }} />
           <div>
-            <div style={{ fontSize: '13px', fontWeight: 650, color: '#198038' }}>
-              DPDP consent verified
+            <div style={{ fontSize: '12px', fontWeight: 650, color: '#0043CE' }}>
+              Stage 2 of 4 · Interview Assessment
             </div>
-            <div style={{ fontSize: '11px', color: '#198038', opacity: 0.85 }}>
-              Stage 2 of 4 · Interview assessment
+            <div style={{ fontSize: '11px', color: '#525252' }}>
+              Status: {candidate.status}
             </div>
           </div>
         </div>
@@ -623,7 +624,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
           gap: '28px'
         }}>
           {/* Metadata Row */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px' }}>
             <div>
               <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', display: 'block', marginBottom: '6px' }}>
                 Interviewer Name *
@@ -638,9 +639,9 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
                   width: '100%',
                   height: '42px',
                   padding: '0 14px',
-                  borderRadius: '12px',
-                  border: '1px solid var(--colors-hairline)',
-                  backgroundColor: 'var(--colors-field)',
+                  borderRadius: '8px',
+                  border: '1px solid #D1D5DB',
+                  backgroundColor: '#FFFFFF',
                   fontSize: '14px',
                   outline: 'none',
                   boxSizing: 'border-box'
@@ -660,9 +661,9 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
                   width: '100%',
                   height: '42px',
                   padding: '0 14px',
-                  borderRadius: '12px',
-                  border: '1px solid var(--colors-hairline)',
-                  backgroundColor: 'var(--colors-field)',
+                  borderRadius: '8px',
+                  border: '1px solid #D1D5DB',
+                  backgroundColor: '#FFFFFF',
                   fontSize: '14px',
                   outline: 'none',
                   boxSizing: 'border-box'
@@ -681,9 +682,9 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
                   width: '100%',
                   height: '42px',
                   padding: '0 14px',
-                  borderRadius: '12px',
-                  border: '1px solid var(--colors-hairline)',
-                  backgroundColor: 'var(--colors-field)',
+                  borderRadius: '8px',
+                  border: '1px solid #D1D5DB',
+                  backgroundColor: '#FFFFFF',
                   fontSize: '14px',
                   outline: 'none',
                   boxSizing: 'border-box'
@@ -704,15 +705,18 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
                 height: '42px',
                 display: 'flex',
                 alignItems: 'center',
+                justifyContent: 'space-between',
                 padding: '0 14px',
-                backgroundColor: 'var(--colors-canvas-soft)',
-                borderRadius: '12px',
-                border: '1px solid var(--colors-hairline-soft)',
+                backgroundColor: calculatedTotal >= 75 ? '#DEFBE6' : '#EDF5FF',
+                borderRadius: '8px',
+                border: calculatedTotal >= 75 ? '1px solid #A7F0BA' : '1px solid #B3D4FF',
+                fontFamily: 'var(--font-mono)',
                 fontSize: '15px',
                 fontWeight: 700,
-                color: calculatedTotal >= 75 ? '#198038' : 'var(--colors-accent)'
+                color: calculatedTotal >= 75 ? '#0E6027' : '#0043CE'
               }}>
-                {calculatedTotal}% Total
+                <span>{calculatedTotal}%</span>
+                <span style={{ fontSize: '11px', fontWeight: 600, fontFamily: 'inherit', opacity: 0.85 }}>Total</span>
               </div>
             </div>
           </div>
@@ -1549,10 +1553,30 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
               borderRadius: '14px',
               padding: '16px'
             }}>
-              <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '8px' }}>
-                Recorded Interview Audio / Video
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)' }}>
+                  Recorded Interview Audio / Video
+                </div>
+                <a
+                  href={recordedMediaUrl}
+                  download
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    color: '#0F62FE',
+                    textDecoration: 'none'
+                  }}
+                >
+                  Open / Download File
+                </a>
               </div>
-              <audio controls src={recordedMediaUrl} style={{ width: '100%' }} />
+              {mediaType === 'audio-only' ? (
+                <audio controls preload="metadata" src={recordedMediaUrl} style={{ width: '100%' }} />
+              ) : (
+                <video controls playsInline preload="metadata" src={recordedMediaUrl} style={{ width: '100%', maxHeight: '300px', borderRadius: '8px', backgroundColor: '#000' }} />
+              )}
             </div>
           )}
 
