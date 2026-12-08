@@ -12,7 +12,10 @@ import {
   FileCheck, 
   ShieldCheck, 
   AlertCircle,
-  Save
+  Save,
+  Sparkles,
+  Loader2,
+  CheckCircle2
 } from 'lucide-react';
 
 interface CandidateRegistrationModalProps {
@@ -55,6 +58,9 @@ export const CandidateRegistrationModal: React.FC<CandidateRegistrationModalProp
   const [resumeFileName, setResumeFileName] = useState<string | null>(null);
   const [resumeFileSize, setResumeFileSize] = useState<string | null>(null);
   const [resumeFile, setResumeFile] = useState<File | null>(null);
+  const [resumeUrl, setResumeUrl] = useState<string | undefined>(undefined);
+  const [isParsingResume, setIsParsingResume] = useState(false);
+  const [autoFillMsg, setAutoFillMsg] = useState<string | null>(null);
 
   const [declaration, setDeclaration] = useState(true);
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
@@ -73,21 +79,81 @@ export const CandidateRegistrationModal: React.FC<CandidateRegistrationModalProp
 
   if (!isOpen) return null;
 
-  const handleResumeSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleResumeSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (!file.name.match(/\.(pdf|doc|docx)$/i)) {
-        setErrorMsg('Please upload your CV in PDF format (or DOC/DOCX).');
-        return;
+    if (!file) return;
+    if (!file.name.match(/\.(pdf|doc|docx)$/i)) {
+      setErrorMsg('Please upload your CV in PDF format (or DOC/DOCX).');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setErrorMsg('CV must be 8 MB or smaller.');
+      return;
+    }
+    setResumeFile(file);
+    setResumeFileName(file.name);
+    setResumeFileSize(`${(file.size / (1024 * 1024)).toFixed(2)} MB`);
+    setErrorMsg('');
+    setAutoFillMsg('Extracting candidate details from resume with AI...');
+    setIsParsingResume(true);
+
+    try {
+      const res = await api.parseResumeForAutoFill(file);
+      if (res.fileUrl) setResumeUrl(res.fileUrl);
+      const ex = res.extracted;
+      if (ex) {
+        let count = 0;
+        if (ex.name) { setName(ex.name); count++; }
+        if (ex.email) { setEmail(ex.email); count++; }
+        if (ex.phone) { setPhone(ex.phone); count++; }
+        if (ex.dob) { setDob(ex.dob); count++; }
+        if (ex.city) { setCity(ex.city); count++; }
+        if (ex.address) { setAddress(ex.address); count++; }
+        if (ex.qualification) { setQualification(ex.qualification); count++; }
+        if (ex.license) { setLicense(ex.license); count++; }
+        if (ex.experienceYears !== '' && ex.experienceYears !== null && ex.experienceYears !== undefined) {
+          setExperience(ex.experienceYears);
+          count++;
+        }
+        if (ex.employer) { setEmployer(ex.employer); count++; }
+        if (ex.noticePeriod) { setNoticePeriod(ex.noticePeriod); count++; }
+        if (ex.currentSalary !== '' && ex.currentSalary !== null && ex.currentSalary !== undefined) {
+          setCurrentSalary(ex.currentSalary);
+          count++;
+        }
+        if (ex.expectedSalary !== '' && ex.expectedSalary !== null && ex.expectedSalary !== undefined) {
+          setExpectedSalary(ex.expectedSalary);
+          count++;
+        }
+        if (ex.notes) { setNotes(ex.notes); count++; }
+        if (Array.isArray(ex.skills) && ex.skills.length > 0) {
+          setSelectedSkills(prev => Array.from(new Set([...prev, ...ex.skills])));
+          count++;
+        }
+        if (ex.positionApplied) {
+          const posLower = ex.positionApplied.toLowerCase();
+          const activeVac = vacancies?.find((v: any) =>
+            v.status === 'Active' && (v.title.toLowerCase() === posLower || v.title.toLowerCase().includes(posLower) || posLower.includes(v.title.toLowerCase()))
+          );
+          const catalogRole = mpcRoles.find(r => r.toLowerCase() === posLower || r.toLowerCase().includes(posLower));
+          if (activeVac) {
+            setRole(activeVac.title);
+            setCustomPosition('');
+          } else if (catalogRole) {
+            setRole(catalogRole);
+            setCustomPosition('');
+          } else {
+            setRole('Other');
+            setCustomPosition(ex.positionApplied);
+          }
+          count++;
+        }
+        setAutoFillMsg(`AI auto-filled ${count} field(s) from resume (${res.engine}).`);
       }
-      if (file.size > 5 * 1024 * 1024) {
-        setErrorMsg('CV must be 5 MB or smaller.');
-        return;
-      }
-      setResumeFile(file);
-      setResumeFileName(file.name);
-      setResumeFileSize(`${(file.size / (1024 * 1024)).toFixed(2)} MB`);
-      setErrorMsg('');
+    } catch {
+      setAutoFillMsg('Resume uploaded. Please review and complete the fields below.');
+    } finally {
+      setIsParsingResume(false);
     }
   };
 
@@ -117,8 +183,8 @@ export const CandidateRegistrationModal: React.FC<CandidateRegistrationModalProp
     );
     const assignedJobId = matchedVacancy?.id || vacancies?.[0]?.id || 'MPC-JOB-01';
 
-    let uploadedResumeUrl: string | undefined;
-    if (resumeFile) {
+    let uploadedResumeUrl: string | undefined = resumeUrl;
+    if (resumeFile && !uploadedResumeUrl) {
       const uploadRes = await api.uploadResume(resumeFile).catch((err: any) => {
         console.warn('[Intake] Async resume upload warning:', err);
         return null;
@@ -233,6 +299,49 @@ export const CandidateRegistrationModal: React.FC<CandidateRegistrationModalProp
         )}
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          {/* Section 0: Resume Upload at Top (AI Auto-Fill) */}
+          <div style={{ backgroundColor: '#F4F8FF', border: '1px solid #B3D4FF', borderRadius: '10px', padding: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Sparkles size={16} color="var(--cds-primary)" />
+                <h4 style={{ fontSize: '14px', fontWeight: 650, color: 'var(--cds-ink)', margin: 0 }}>
+                  Upload CV / Resume First (AI Auto-Fill)
+                </h4>
+              </div>
+              <span className="badge badge-blue" style={{ fontSize: '11px' }}>Auto-fills form fields</span>
+            </div>
+            <div style={{ backgroundColor: '#FFFFFF', border: '1.5px dashed #78A9FF', borderRadius: '8px', padding: '14px', textAlign: 'center' }}>
+              {isParsingResume ? (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, color: 'var(--cds-primary)' }}>
+                  <Loader2 size={18} className="animate-spin" />
+                  <span>Analyzing {resumeFileName} with AI...</span>
+                </div>
+              ) : resumeFileName ? (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                  <FileCheck size={22} color="#198038" />
+                  <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--cds-ink)' }}>{resumeFileName} ({resumeFileSize})</span>
+                  <label style={{ fontSize: '12px', color: 'var(--cds-primary)', cursor: 'pointer', fontWeight: 600 }}>
+                    Replace CV
+                    <input type="file" accept=".pdf,.doc,.docx,application/pdf" onChange={handleResumeSelect} style={{ display: 'none' }} />
+                  </label>
+                </div>
+              ) : (
+                <label style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+                  <Upload size={22} color="var(--cds-primary)" />
+                  <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--cds-ink)' }}>Upload CV / Resume (PDF, DOC, DOCX) *</span>
+                  <span style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>AI will automatically extract candidate details into the form below · Max 8 MB</span>
+                  <input type="file" accept=".pdf,.doc,.docx,application/pdf" onChange={handleResumeSelect} style={{ display: 'none' }} />
+                </label>
+              )}
+            </div>
+            {autoFillMsg && (
+              <div style={{ marginTop: '8px', fontSize: '12px', color: '#0E6027', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 500 }}>
+                <CheckCircle2 size={14} />
+                <span>{autoFillMsg}</span>
+              </div>
+            )}
+          </div>
+
           {/* Section: Personal Information */}
           <div>
             <h4 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--cds-ink)', marginBottom: '12px' }}>
@@ -528,67 +637,43 @@ export const CandidateRegistrationModal: React.FC<CandidateRegistrationModalProp
             </div>
           </div>
 
-          {/* Section: Resume & Photo Upload */}
+          {/* Section: Photo Verification */}
           <div style={{ borderTop: '1px solid var(--cds-hairline)', paddingTop: '16px' }}>
             <h4 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--cds-ink)', marginBottom: '12px' }}>
-              Documents & Photo
+              Candidate Verification Photo
             </h4>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-              <div style={{ backgroundColor: 'var(--cds-surface-1)', border: '1px solid var(--cds-hairline)', padding: '16px', textAlign: 'center' }}>
-                {resumeFileName ? (
-                  <div>
-                    <FileCheck size={28} color="var(--cds-primary)" style={{ margin: '0 auto 6px' }} />
-                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--cds-ink)' }}>{resumeFileName}</div>
-                    <div style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>{resumeFileSize}</div>
-                  </div>
-                ) : (
-                  <label style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-                    <Upload size={24} color="var(--cds-primary)" />
-                    <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--cds-ink)' }}>Upload CV / Resume (PDF) *</span>
-                    <span style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>PDF format only · Max 5 MB</span>
-                    <input
-                      type="file"
-                      accept=".pdf,application/pdf"
-                      onChange={handleResumeSelect}
-                      style={{ display: 'none' }}
-                    />
-                  </label>
-                )}
-              </div>
-
-              <div style={{ backgroundColor: 'var(--cds-surface-1)', border: '1px solid var(--cds-hairline)', padding: '16px', textAlign: 'center' }}>
-                {photoDataUrl ? (
-                  <div>
-                    <img
-                      src={photoDataUrl}
-                      alt="Candidate snapshot"
-                      style={{ width: '56px', height: '56px', objectFit: 'cover', margin: '0 auto 6px', border: '1px solid var(--cds-hairline)' }}
-                    />
-                    <div style={{ fontSize: '12px', color: 'var(--cds-semantic-success)', fontWeight: 600 }}>Photo attached</div>
-                    <button
-                      type="button"
-                      onClick={() => setIsCameraOpen(true)}
-                      className="btn btn-secondary"
-                      style={{ height: '28px', padding: '0 8px', fontSize: '11px', marginTop: '4px' }}
-                    >
-                      Retake
-                    </button>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-                    <Camera size={24} color="var(--cds-primary)" />
-                    <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--cds-ink)' }}>Candidate Photo</span>
-                    <button
-                      type="button"
-                      onClick={() => setIsCameraOpen(true)}
-                      className="btn btn-primary"
-                      style={{ height: '32px', fontSize: '12px' }}
-                    >
-                      Live webcam capture
-                    </button>
-                  </div>
-                )}
-              </div>
+            <div style={{ backgroundColor: 'var(--cds-surface-1)', border: '1px solid var(--cds-hairline)', padding: '16px', textAlign: 'center' }}>
+              {photoDataUrl ? (
+                <div>
+                  <img
+                    src={photoDataUrl}
+                    alt="Candidate snapshot"
+                    style={{ width: '56px', height: '56px', objectFit: 'cover', margin: '0 auto 6px', border: '1px solid var(--cds-hairline)' }}
+                  />
+                  <div style={{ fontSize: '12px', color: 'var(--cds-semantic-success)', fontWeight: 600 }}>Photo attached</div>
+                  <button
+                    type="button"
+                    onClick={() => setIsCameraOpen(true)}
+                    className="btn btn-secondary"
+                    style={{ height: '28px', padding: '0 8px', fontSize: '11px', marginTop: '4px' }}
+                  >
+                    Retake
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                  <Camera size={24} color="var(--cds-primary)" />
+                  <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--cds-ink)' }}>Candidate Photo</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsCameraOpen(true)}
+                    className="btn btn-primary"
+                    style={{ height: '32px', fontSize: '12px' }}
+                  >
+                    Live webcam capture
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 

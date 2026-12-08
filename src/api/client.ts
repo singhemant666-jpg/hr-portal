@@ -388,6 +388,49 @@ class ApiClient {
     return res.json();
   }
 
+  public async parseResumeForAutoFill(file: File): Promise<{
+    success: boolean;
+    filename: string;
+    fileUrl: string;
+    size: number;
+    engine: string;
+    extracted: {
+      name: string;
+      email: string;
+      phone: string;
+      dob: string;
+      city: string;
+      address: string;
+      positionApplied: string;
+      qualification: string;
+      license: string;
+      experienceYears: number | '';
+      employer: string;
+      skills: string[];
+      noticePeriod: string;
+      currentSalary: number | '';
+      expectedSalary: number | '';
+      notes: string;
+    };
+  }> {
+    const formData = new FormData();
+    formData.append('resume', file);
+    const res = await fetch(`${API_BASE}/screening/parse-resume-autofill`, {
+      method: 'POST',
+      headers: {
+        'X-User-Role': this.currentRole,
+        'X-User-Name': encodeURIComponent(this.userName)
+      },
+      body: formData
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to parse resume');
+    }
+    return res.json();
+  }
+
   public async aiFilterCandidates(params: {
     vacancyId?: string;
     query?: string;

@@ -244,6 +244,183 @@ router.post('/upload-and-screen', authenticate, upload.single('resume'), async (
   }
 });
 
+// POST upload resume and extract structured candidate details for form auto-fill
+router.post('/parse-resume-autofill', authenticate, upload.single('resume'), async (req: AuthRequest, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No resume file provided' });
+    }
+
+    const fileUrl = `/uploads/${req.file.filename}`;
+    const doc = await extractTextFromBuffer(
+      req.file.buffer || fs.readFileSync(req.file.path),
+      req.file.originalname
+    );
+    const rawText = (doc?.text || '').trim();
+
+    // Deterministic regex baseline from extracted resume text
+    const emailMatch = rawText.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+    const phoneMatch = rawText.match(/(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}|\+?\d[\d\s()-]{8,15}\d/);
+    const expMatch = rawText.match(/(\d+(?:\.\d+)?)\+?\s*(?:years?|yrs?)\s*(?:of)?\s*(?:clinical|work|professional|relevant)?\s*(?:experience)?/i);
+
+    let extracted: {
+      name: string;
+      email: string;
+      phone: string;
+      dob: string;
+      city: string;
+      address: string;
+      positionApplied: string;
+      qualification: string;
+      license: string;
+      experienceYears: number | '';
+      employer: string;
+      skills: string[];
+      noticePeriod: string;
+      currentSalary: number | '';
+      expectedSalary: number | '';
+      notes: string;
+    } = {
+      name: '',
+      email: emailMatch ? emailMatch[0].trim() : '',
+      phone: phoneMatch ? phoneMatch[0].trim() : '',
+      dob: '',
+      city: '',
+      address: '',
+      positionApplied: '',
+      qualification: '',
+      license: '',
+      experienceYears: expMatch ? Number(expMatch[1]) : '',
+      employer: '',
+      skills: [],
+      noticePeriod: '',
+      currentSalary: '',
+      expectedSalary: '',
+      notes: ''
+    };
+
+    let engineUsed = 'MPC Resume Parser';
+    const groqKey = process.env.GROQ_API_KEY?.trim();
+    const groqModel = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+
+    if (groqKey && groqKey.length > 10 && rawText.length > 20) {
+      try {
+        const prompt = `You are a structured resume parser for an HR recruitment form at My Pain Clinic Global.
+Extract ONLY facts explicitly present in the candidate resume text below. If a field is NOT present in the resume, leave it as "" (or null for numeric fields, or [] for skills). Do NOT invent or guess missing personal info.
+
+Clinic role catalog (match positionApplied to the closest one if applicable, otherwise use the job title from the resume):
+- Treating Physiotherapist
+- Senior Treating Physiotherapist
+- Consulting Doctor
+- Senior Consulting Doctor
+- Clinical Director
+- Floor Manager
+- Front Desk Executive
+- Sales Executive
+- Marketing Manager
+- Accountant
+- Wellness Therapist
+- Pilates Instructor
+
+RESUME TEXT:
+"""
+${rawText.slice(0, 12000)}
+"""
+
+Return ONLY valid JSON with this exact schema:
+{
+  "name": "full name if present else empty string",
+  "email": "email if present else empty string",
+  "phone": "phone/mobile number if present else empty string",
+  "dob": "YYYY-MM-DD if date of birth is present else empty string",
+  "city": "city name if present else empty string",
+  "address": "full residential address if present else empty string",
+  "positionApplied": "target role/designation matching catalog or found in resume else empty string",
+  "qualification": "highest degree / qualification e.g. MPT (Musculoskeletal), BPT, MBBS, MD else empty string",
+  "license": "medical/physio/professional council registration number if present else empty string",
+  "experienceYears": number or null,
+  "employer": "current or most recent clinic/hospital/company name if present else empty string",
+  "skills": ["list of key clinical/technical/domain skills explicitly present in resume"],
+  "noticePeriod": "notice period e.g. Immediate or 30 days if mentioned else empty string",
+  "currentSalary": monthly salary number in INR if mentioned else null,
+  "expectedSalary": monthly expected salary number in INR if mentioned else null,
+  "notes": "1-2 concise sentences summarizing key clinical achievements/certifications from the resume"
+}`;
+
+        const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${groqKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: groqModel,
+            messages: [
+              { role: 'system', content: 'You extract structured candidate profile fields strictly from resume text as valid JSON.' },
+              { role: 'user', content: prompt }
+            ],
+            temperature: 0.1,
+            response_format: { type: 'json_object' }
+          })
+        });
+
+        if (resp.ok) {
+          const data: any = await resp.json();
+          const content = data?.choices?.[0]?.message?.content;
+          if (content) {
+            const parsed = JSON.parse(content);
+            extracted = {
+              name: typeof parsed.name === 'string' ? parsed.name.trim() : extracted.name,
+              email: typeof parsed.email === 'string' && parsed.email.trim() ? parsed.email.trim() : extracted.email,
+              phone: typeof parsed.phone === 'string' && parsed.phone.trim() ? parsed.phone.trim() : extracted.phone,
+              dob: typeof parsed.dob === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dob.trim()) ? parsed.dob.trim() : '',
+              city: typeof parsed.city === 'string' ? parsed.city.trim() : '',
+              address: typeof parsed.address === 'string' ? parsed.address.trim() : '',
+              positionApplied: typeof parsed.positionApplied === 'string' ? parsed.positionApplied.trim() : '',
+              qualification: typeof parsed.qualification === 'string' ? parsed.qualification.trim() : '',
+              license: typeof parsed.license === 'string' ? parsed.license.trim() : '',
+              experienceYears: parsed.experienceYears !== null && parsed.experienceYears !== undefined && !isNaN(Number(parsed.experienceYears))
+                ? Number(parsed.experienceYears)
+                : extracted.experienceYears,
+              employer: typeof parsed.employer === 'string' ? parsed.employer.trim() : '',
+              skills: Array.isArray(parsed.skills) ? parsed.skills.map((s: any) => String(s).trim()).filter(Boolean) : [],
+              noticePeriod: typeof parsed.noticePeriod === 'string' ? parsed.noticePeriod.trim() : '',
+              currentSalary: parsed.currentSalary !== null && parsed.currentSalary !== undefined && !isNaN(Number(parsed.currentSalary)) && Number(parsed.currentSalary) > 0
+                ? Number(parsed.currentSalary)
+                : '',
+              expectedSalary: parsed.expectedSalary !== null && parsed.expectedSalary !== undefined && !isNaN(Number(parsed.expectedSalary)) && Number(parsed.expectedSalary) > 0
+                ? Number(parsed.expectedSalary)
+                : '',
+              notes: typeof parsed.notes === 'string' ? parsed.notes.trim() : ''
+            };
+            engineUsed = `Groq AI (${groqModel})`;
+          }
+        }
+      } catch (aiErr: any) {
+        console.warn('[AutoFill Resume] Groq extraction failed, using regex fallback:', aiErr?.message);
+      }
+    }
+
+    // Fallback name guess from first non-empty line if AI did not populate it
+    if (!extracted.name && rawText) {
+      const firstLine = rawText.split('\n').map(l => l.trim()).find(l => l.length >= 3 && l.length <= 50 && !/@|\d{5}|resume|curriculum/i.test(l));
+      if (firstLine) extracted.name = firstLine;
+    }
+
+    res.json({
+      success: true,
+      filename: req.file.originalname,
+      fileUrl,
+      size: req.file.size,
+      engine: engineUsed,
+      extracted
+    });
+  } catch (err: any) {
+    console.error('[Screening Route] Parse resume autofill error:', err);
+    res.status(500).json({ error: err?.message || 'Failed to parse resume for auto-fill' });
+  }
+});
+
 // POST AI Smart Filter & Rank Candidates for HR
 router.post('/ai-filter', authenticate, async (req: AuthRequest, res) => {
   try {
