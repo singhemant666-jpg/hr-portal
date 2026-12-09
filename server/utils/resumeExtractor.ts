@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import mammoth from 'mammoth';
+import { createWorker } from 'tesseract.js';
 
 // pdf-parse import handling for CJS/ESM compatibility
 let pdfParse: any = null;
@@ -30,6 +31,8 @@ export async function extractTextFromBuffer(
     return extractPdf(buffer);
   } else if (ext === '.docx') {
     return extractDocx(buffer);
+  } else if (['.png', '.jpg', '.jpeg', '.webp', '.bmp'].includes(ext)) {
+    return extractImageOcr(buffer);
   } else {
     // Treat as UTF-8 text
     const text = buffer.toString('utf-8');
@@ -55,9 +58,62 @@ export async function extractTextFromFile(filePath: string): Promise<ExtractedDo
 
 async function extractPdf(buffer: Buffer): Promise<ExtractedDocument> {
   try {
-    const parser = pdfParse || require('pdf-parse');
-    const data = await parser(buffer);
-    const fullText = (data.text || '').replace(/\r\n/g, '\n').trim();
+    const mod = pdfParse || require('pdf-parse');
+    let fullText = '';
+    let numPages = 1;
+
+    if (mod && typeof mod.PDFParse === 'function') {
+      // pdf-parse v2+ class API
+      const instance = new mod.PDFParse({ data: buffer });
+      try {
+        const result = await instance.getText();
+        fullText = (result?.text || '').replace(/\r\n/g, '\n').trim();
+        numPages = result?.total || result?.pages?.length || 1;
+
+        // If PDF is image-based / scanned (only page markers like "-- 1 of 1 --" or < 60 chars), run OCR
+        const meaningfulText = fullText.replace(/--\s*\d+\s*of\s*\d+\s*--/gi, '').trim();
+        if (meaningfulText.length < 60 && typeof instance.getScreenshot === 'function') {
+          console.log('[ResumeExtractor] Image/scanned PDF detected; running OCR on rendered pages...');
+          const shot = await instance.getScreenshot({ scale: 2.0, first: 3 });
+          const pagesShots = shot?.pages || [];
+          if (pagesShots.length > 0) {
+            const worker = await createWorker('eng');
+            try {
+              const ocrParts: string[] = [];
+              for (const p of pagesShots) {
+                if (p?.dataUrl) {
+                  const base64 = p.dataUrl.replace(/^data:image\/\w+;base64,/, '');
+                  const imgBuf = Buffer.from(base64, 'base64');
+                  const { data: ocrData } = await worker.recognize(imgBuf);
+                  if (ocrData?.text?.trim()) {
+                    ocrParts.push(ocrData.text.trim());
+                  }
+                }
+              }
+              const ocrFull = ocrParts.join('\n\n').trim();
+              if (ocrFull.length > meaningfulText.length) {
+                fullText = ocrFull;
+              }
+            } finally {
+              await worker.terminate().catch(() => {});
+            }
+          }
+        }
+      } finally {
+        if (typeof instance.destroy === 'function') {
+          await instance.destroy().catch(() => {});
+        }
+      }
+    } else if (typeof mod === 'function') {
+      // pdf-parse v1 function API
+      const data = await mod(buffer);
+      fullText = (data?.text || '').replace(/\r\n/g, '\n').trim();
+      numPages = data?.numpages || 1;
+    } else if (mod && typeof mod.default === 'function') {
+      const data = await mod.default(buffer);
+      fullText = (data?.text || '').replace(/\r\n/g, '\n').trim();
+      numPages = data?.numpages || 1;
+    }
 
     // Approximate page splitting if pages are separated by form feeds
     const pageSplits = fullText.split(/\f|\n\s*---\s*Page\s*\d+\s*---\s*\n/i);
@@ -67,7 +123,7 @@ async function extractPdf(buffer: Buffer): Promise<ExtractedDocument> {
 
     return {
       text: fullText,
-      pageCount: data.numpages || pages.length || 1,
+      pageCount: numPages || pages.length || 1,
       pages,
       fileType: 'pdf'
     };
@@ -80,6 +136,22 @@ async function extractPdf(buffer: Buffer): Promise<ExtractedDocument> {
       pages: [{ pageNumber: 1, text: fallbackText.trim() }],
       fileType: 'pdf'
     };
+  }
+}
+
+async function extractImageOcr(buffer: Buffer): Promise<ExtractedDocument> {
+  const worker = await createWorker('eng');
+  try {
+    const { data } = await worker.recognize(buffer);
+    const fullText = (data?.text || '').trim();
+    return {
+      text: fullText,
+      pageCount: 1,
+      pages: [{ pageNumber: 1, text: fullText }],
+      fileType: 'unknown'
+    };
+  } finally {
+    await worker.terminate().catch(() => {});
   }
 }
 

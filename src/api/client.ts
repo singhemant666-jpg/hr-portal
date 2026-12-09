@@ -504,6 +504,62 @@ class ApiClient {
       method: 'POST'
     });
   }
+
+  public async bulkImportEmployeeBank(records: Partial<EmployeeBankRecord>[]): Promise<{
+    success: boolean;
+    importedCount: number;
+    records: EmployeeBankRecord[];
+  }> {
+    return this.request('/employee-bank/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({ records })
+    });
+  }
+
+  public async bulkUploadEmployeeBankResumes(files: File[], recordType = 'External Database'): Promise<{
+    success: boolean;
+    importedCount: number;
+    records: EmployeeBankRecord[];
+  }> {
+    const fd = new FormData();
+    files.forEach(f => fd.append('resumes', f));
+    fd.append('recordType', recordType);
+    const res = await fetch(`${API_BASE}/employee-bank/bulk-upload-resumes`, {
+      method: 'POST',
+      headers: {
+        'X-User-Role': this.currentRole,
+        'X-User-Name': encodeURIComponent(this.userName)
+      },
+      body: fd
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to bulk upload resumes');
+    }
+    return res.json();
+  }
+
+  public async aiMatchEmployeeBank(params: {
+    targetPosition?: string;
+    query?: string;
+    candidateIds?: string[];
+  }): Promise<{
+    success: boolean;
+    engine: string;
+    totalEvaluated: number;
+    summary: string;
+    matches: Array<{
+      id: string;
+      fitScore: number;
+      shortSummary: string;
+      matchReason: string;
+    }>;
+  }> {
+    return this.request('/employee-bank/ai-match', {
+      method: 'POST',
+      body: JSON.stringify(params)
+    });
+  }
 }
 
 export const api = new ApiClient();

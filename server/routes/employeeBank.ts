@@ -1,15 +1,48 @@
 import express from 'express';
+import multer from 'multer';
+import path from 'path';
+import fs from 'fs';
 import { db } from '../data/db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { EmployeeBankRecord } from '../../src/types';
+import { parseResumeWithTrainedAI } from '../utils/aiResumeProfileParser';
 
 const router = express.Router();
+
+const uploadDir = path.resolve(__dirname, '../../uploads');
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
+
+const bulkStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, uploadDir),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    cb(null, `eb-${Date.now()}-${Math.floor(Math.random() * 10000)}${ext}`);
+  }
+});
+
+const bulkResumeUpload = multer({
+  storage: bulkStorage,
+  limits: { fileSize: 15 * 1024 * 1024 }
+});
 
 // GET /api/employee-bank
 router.get('/', authenticate, (req, res) => {
   let records = db.employeeBank;
 
-  const { search, department, position, rehireEligible, recordType } = req.query as Record<string, string>;
+  const {
+    search,
+    department,
+    position,
+    rehireEligible,
+    recordType,
+    minExp,
+    maxExp,
+    hasResume,
+    minRating,
+    branch
+  } = req.query as Record<string, string>;
 
   if (search) {
     const q = search.toLowerCase();
@@ -18,6 +51,8 @@ router.get('/', authenticate, (req, res) => {
       r.position.toLowerCase().includes(q) ||
       (r.phone && r.phone.toLowerCase().includes(q)) ||
       (r.email && r.email.toLowerCase().includes(q)) ||
+      (r.previousCompany && r.previousCompany.toLowerCase().includes(q)) ||
+      (r.clinicBranch && r.clinicBranch.toLowerCase().includes(q)) ||
       (r.skills && r.skills.some(s => s.toLowerCase().includes(q))) ||
       (r.notes && r.notes.toLowerCase().includes(q))
     );
@@ -37,6 +72,28 @@ router.get('/', authenticate, (req, res) => {
 
   if (recordType && recordType !== 'All') {
     records = records.filter(r => r.recordType === recordType);
+  }
+
+  if (minExp !== undefined && minExp !== '' && !isNaN(Number(minExp))) {
+    records = records.filter(r => (r.yearsOfExperience || 0) >= Number(minExp));
+  }
+
+  if (maxExp !== undefined && maxExp !== '' && !isNaN(Number(maxExp))) {
+    records = records.filter(r => (r.yearsOfExperience || 0) <= Number(maxExp));
+  }
+
+  if (hasResume === 'yes') {
+    records = records.filter(r => Boolean(r.resumeUrl || r.resumeFileName));
+  } else if (hasResume === 'no') {
+    records = records.filter(r => !r.resumeUrl && !r.resumeFileName);
+  }
+
+  if (minRating && !isNaN(Number(minRating)) && Number(minRating) > 0) {
+    records = records.filter(r => (r.performanceRating || 0) >= Number(minRating));
+  }
+
+  if (branch && branch !== 'All') {
+    records = records.filter(r => (r.clinicBranch || '').toLowerCase().includes(branch.toLowerCase()));
   }
 
   res.json(records);
@@ -220,6 +277,300 @@ router.post('/sync-resignation/:resignationId', authenticate, (req: AuthRequest,
   });
 
   res.status(201).json(record);
+});
+
+// POST /api/employee-bank/bulk-import - Import up to 5,000 employee profiles at once from CSV/JSON
+router.post('/bulk-import', authenticate, async (req: AuthRequest, res) => {
+  try {
+    const rows = Array.isArray(req.body?.records) ? req.body.records : [];
+    if (rows.length === 0) {
+      return res.status(400).json({ error: 'No records provided for bulk import' });
+    }
+    if (rows.length > 5000) {
+      return res.status(400).json({ error: 'Maximum 5,000 records per bulk import batch' });
+    }
+
+    const now = new Date().toISOString();
+    const year = new Date().getFullYear();
+    const prepared: EmployeeBankRecord[] = [];
+
+    rows.forEach((row: any, idx: number) => {
+      const name = String(row.name || '').trim();
+      const position = String(row.position || row.role || 'Treating Physiotherapist').trim();
+      if (!name) return;
+
+      const exp = Number(row.yearsOfExperience ?? row.experience ?? 0);
+      const rating = Number(row.performanceRating ?? row.rating ?? 4);
+      const skillsArr = Array.isArray(row.skills)
+        ? row.skills.map((s: any) => String(s).trim()).filter(Boolean)
+        : String(row.skills || position).split(/[;,|]/).map(s => s.trim()).filter(Boolean);
+
+      const summaryNote = String(row.notes || row.summary || '').trim() ||
+        `${position} with ${isNaN(exp) ? 0 : exp} yrs experience${row.previousCompany ? ` (previously at ${row.previousCompany})` : ''}. Skills: ${skillsArr.slice(0, 4).join(', ')}.`;
+
+      prepared.push({
+        id: `EB-${year}-${String(Date.now()).slice(-4)}${String(idx).padStart(3, '0')}`,
+        employeeId: row.employeeId || undefined,
+        name,
+        phone: String(row.phone || '').trim(),
+        email: String(row.email || '').trim(),
+        position,
+        department: String(row.department || 'Physiotherapy & Rehabilitation').trim(),
+        clinicBranch: String(row.clinicBranch || row.city || 'MPC Bandra Clinic, Mumbai').trim(),
+        recordType: row.recordType || 'External Database',
+        dateOfJoining: row.dateOfJoining || undefined,
+        lastWorkingDay: row.lastWorkingDay || undefined,
+        yearsOfExperience: isNaN(exp) ? 0 : exp,
+        lastDrawnSalary: row.lastDrawnSalary ? String(row.lastDrawnSalary).trim() : undefined,
+        reasonForLeaving: row.reasonForLeaving ? String(row.reasonForLeaving).trim() : undefined,
+        previousCompany: row.previousCompany ? String(row.previousCompany).trim() : undefined,
+        performanceRating: isNaN(rating) ? 4 : Math.min(5, Math.max(1, Math.round(rating))),
+        rehireEligible: (['Eligible', 'Recommended', 'Under Review', 'Do Not Rehire'].includes(row.rehireEligible) ? row.rehireEligible : 'Eligible') as any,
+        skills: skillsArr.length > 0 ? skillsArr : [position],
+        notes: summaryNote,
+        resumeFileName: row.resumeFileName || undefined,
+        resumeUrl: row.resumeUrl || undefined,
+        resumeFileSize: row.resumeFileSize || undefined,
+        lastContactedDate: undefined,
+        contactCount: 0,
+        createdAt: now,
+        updatedAt: now
+      });
+    });
+
+    await db.addEmployeeBankRecordsBulk(prepared);
+
+    db.logAudit({
+      userId: req.user?.id || 'USR-CURRENT',
+      userName: req.user?.name || 'HR Manager',
+      role: req.user?.role || 'hr_manager',
+      action: 'EMPLOYEE_BANK_BULK_IMPORT',
+      target: `${prepared.length} profiles`,
+      details: `Bulk imported ${prepared.length} employee profiles into Employee Data Bank.`
+    });
+
+    res.status(201).json({
+      success: true,
+      importedCount: prepared.length,
+      records: prepared
+    });
+  } catch (err: any) {
+    console.error('[Employee Bank Bulk Import] Error:', err);
+    res.status(500).json({ error: err?.message || 'Failed to bulk import employee records' });
+  }
+});
+
+// POST /api/employee-bank/bulk-upload-resumes - Upload multiple PDF/DOCX resumes & auto-extract profiles + short summaries
+router.post('/bulk-upload-resumes', authenticate, bulkResumeUpload.array('resumes', 50), async (req: AuthRequest, res) => {
+  try {
+    const files = (req.files as Express.Multer.File[]) || [];
+    if (files.length === 0) {
+      return res.status(400).json({ error: 'Please upload at least one resume file (PDF, DOCX, TXT)' });
+    }
+
+    const defaultRecordType = (req.body?.recordType as EmployeeBankRecord['recordType']) || 'External Database';
+    const now = new Date().toISOString();
+    const year = new Date().getFullYear();
+
+    const extractOne = async (file: Express.Multer.File, idx: number): Promise<EmployeeBankRecord> => {
+      const fileUrl = `/uploads/${file.filename}`;
+      const fileSize = `${(file.size / (1024 * 1024)).toFixed(2)} MB`;
+      const fallbackName = file.originalname.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+
+      const { extracted } = await parseResumeWithTrainedAI(fs.readFileSync(file.path), file.originalname);
+
+      return {
+        id: `EB-${year}-${String(Date.now()).slice(-4)}${String(idx).padStart(2, '0')}`,
+        name: extracted.name || fallbackName,
+        phone: extracted.phone || '',
+        email: extracted.email || '',
+        position: extracted.positionApplied || 'Treating Physiotherapist',
+        department: extracted.department || 'Physiotherapy & Rehabilitation',
+        clinicBranch: extracted.city || 'Mumbai',
+        recordType: defaultRecordType,
+        yearsOfExperience: Number(extracted.experienceYears) || 0,
+        lastDrawnSalary: extracted.currentSalary ? String(extracted.currentSalary) : undefined,
+        previousCompany: extracted.employer || undefined,
+        performanceRating: 4,
+        rehireEligible: 'Eligible',
+        skills: extracted.skills.length > 0 ? extracted.skills : [extracted.positionApplied || 'Clinical Care'],
+        notes: extracted.notes,
+        resumeFileName: file.originalname,
+        resumeUrl: fileUrl,
+        resumeFileSize: fileSize,
+        contactCount: 0,
+        createdAt: now,
+        updatedAt: now
+      };
+    };
+
+    // Process in small concurrent batches so Groq rate limits & CPU stay happy
+    const results: EmployeeBankRecord[] = [];
+    const concurrency = 4;
+    for (let i = 0; i < files.length; i += concurrency) {
+      const batch = files.slice(i, i + concurrency);
+      const batchOut = await Promise.all(batch.map((f, bIdx) => extractOne(f, i + bIdx)));
+      results.push(...batchOut);
+    }
+
+    await db.addEmployeeBankRecordsBulk(results);
+
+    db.logAudit({
+      userId: req.user?.id || 'USR-CURRENT',
+      userName: req.user?.name || 'HR Manager',
+      role: req.user?.role || 'hr_manager',
+      action: 'EMPLOYEE_BANK_BULK_RESUMES',
+      target: `${results.length} resumes`,
+      details: `Uploaded & AI-extracted ${results.length} employee resumes into Talent Bank.`
+    });
+
+    res.status(201).json({
+      success: true,
+      importedCount: results.length,
+      records: results
+    });
+  } catch (err: any) {
+    console.error('[Employee Bank Bulk Upload Resumes] Error:', err);
+    res.status(500).json({ error: err?.message || 'Failed to process bulk resumes' });
+  }
+});
+
+// POST /api/employee-bank/ai-match - Find best employees for a target position + generate short profile summaries
+router.post('/ai-match', authenticate, async (req: AuthRequest, res) => {
+  try {
+    const { targetPosition = '', query = '', candidateIds } = req.body || {};
+
+    let pool = [...db.employeeBank];
+    if (Array.isArray(candidateIds) && candidateIds.length > 0) {
+      const idSet = new Set(candidateIds);
+      pool = pool.filter(r => idSet.has(r.id));
+    }
+
+    if (pool.length === 0) {
+      return res.json({
+        success: true,
+        engine: 'MPC Talent Match Engine',
+        summary: 'No employee records available to match.',
+        matches: []
+      });
+    }
+
+    // Pre-score & narrow down to top 35 candidates so 2,000+ records scale smoothly to LLM context
+    const posLower = String(targetPosition || '').toLowerCase();
+    const queryTerms = String(query || '').toLowerCase().split(/[\s,]+/).filter(t => t.length > 2);
+
+    const preScored = pool.map(r => {
+      let score = (r.performanceRating || 3) * 10 + Math.min((r.yearsOfExperience || 0) * 4, 24);
+      if (posLower && posLower !== 'all' && r.position.toLowerCase().includes(posLower)) score += 25;
+      if (r.rehireEligible === 'Recommended') score += 10;
+      else if (r.rehireEligible === 'Do Not Rehire') score -= 40;
+      const hay = `${r.name} ${r.position} ${r.department} ${(r.skills || []).join(' ')} ${r.notes || ''} ${r.previousCompany || ''}`.toLowerCase();
+      for (const term of queryTerms) {
+        if (hay.includes(term)) score += 8;
+      }
+      return { r, score };
+    }).sort((a, b) => b.score - a.score).slice(0, 35);
+
+    const compactProfiles = preScored.map(({ r }) => ({
+      id: r.id,
+      name: r.name,
+      position: r.position,
+      department: r.department,
+      experienceYears: r.yearsOfExperience || 0,
+      skills: r.skills || [],
+      previousCompany: r.previousCompany || '',
+      rehireEligible: r.rehireEligible,
+      rating: r.performanceRating || 4,
+      notes: (r.notes || '').slice(0, 200)
+    }));
+
+    const groqKey = process.env.GROQ_API_KEY?.trim();
+    const groqModel = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+    let engineUsed = 'MPC Talent Bank Ranker';
+    let summaryText = '';
+    let matches: Array<{ id: string; fitScore: number; shortSummary: string; matchReason: string }> = [];
+
+    if (groqKey && groqKey.length > 10) {
+      try {
+        const prompt = `You are an HR Talent Acquisition AI helping HR find the best employees from their talent bank for joining an open position.
+Target Position: ${targetPosition || 'Any suitable open role'}
+HR Requirements: ${query || 'Best qualified, experienced, and rehire-ready profiles'}
+
+Shortlisted Candidate Pool (${compactProfiles.length} from ${pool.length} total):
+${JSON.stringify(compactProfiles, null, 2)}
+
+Return ONLY valid JSON:
+{
+  "summary": "1-2 sentence executive recommendation naming the best employees to contact for joining",
+  "matches": [
+    {
+      "id": "exact record id",
+      "fitScore": 0-100 integer,
+      "shortSummary": "Concise 1-2 sentence profile summary (role, experience, key skills, past company)",
+      "matchReason": "1 short phrase why they fit this position"
+    }
+  ]
+}
+Sort matches by fitScore descending and include the top 20 candidates.`;
+
+        const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${groqKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: groqModel,
+            messages: [
+              { role: 'system', content: 'You rank talent bank employees and write concise HR profile summaries as valid JSON.' },
+              { role: 'user', content: prompt }
+            ],
+            temperature: 0.15,
+            response_format: { type: 'json_object' }
+          })
+        });
+
+        if (resp.ok) {
+          const data: any = await resp.json();
+          const content = data?.choices?.[0]?.message?.content;
+          if (content) {
+            const parsed = JSON.parse(content);
+            if (Array.isArray(parsed.matches)) {
+              matches = parsed.matches;
+              summaryText = parsed.summary || '';
+              engineUsed = `Groq AI (${groqModel})`;
+            }
+          }
+        }
+      } catch (err: any) {
+        console.warn('[Employee Bank AI Match] Groq fallback:', err?.message);
+      }
+    }
+
+    if (matches.length === 0) {
+      matches = preScored.slice(0, 25).map(({ r, score }) => ({
+        id: r.id,
+        fitScore: Math.min(98, Math.max(40, Math.round(score))),
+        shortSummary: r.notes || `${r.position} with ${r.yearsOfExperience || 0} yrs experience${r.previousCompany ? ` at ${r.previousCompany}` : ''}. Key skills: ${(r.skills || []).slice(0, 3).join(', ')}.`,
+        matchReason: `${r.yearsOfExperience || 0}y exp · ${r.rehireEligible} · ${(r.skills || []).slice(0, 2).join(', ')}`
+      }));
+      const top = preScored[0]?.r;
+      summaryText = top
+        ? `Evaluated ${pool.length} talent bank profiles. Top match for ${targetPosition || 'the role'}: ${top.name} (${top.position}, ${top.yearsOfExperience || 0} yrs exp).`
+        : `Evaluated ${pool.length} profiles.`;
+    }
+
+    res.json({
+      success: true,
+      engine: engineUsed,
+      totalEvaluated: pool.length,
+      summary: summaryText,
+      matches
+    });
+  } catch (err: any) {
+    console.error('[Employee Bank AI Match] Error:', err);
+    res.status(500).json({ error: err?.message || 'Failed to match employees' });
+  }
 });
 
 export default router;

@@ -2,22 +2,24 @@ import React, { useState, useMemo, useRef } from 'react';
 import { EmployeeBankRecord, Language, UserRole } from '../types';
 import { mpcRoles } from '../mockData';
 import { api } from '../api/client';
-import { 
-  Users, 
-  Search, 
-  Filter, 
-  MessageSquare, 
-  Phone, 
-  Mail, 
-  Star, 
-  CheckCircle2, 
-  Clock, 
-  Plus, 
-  RotateCcw, 
-  Download, 
-  UserCheck, 
-  Building2, 
-  X, 
+import { getRoleFormConfig } from '../utils/roleFormConfig';
+import { SkillsAutocomplete } from './SuggestionInputs';
+import {
+  Users,
+  Search,
+  Filter,
+  MessageSquare,
+  Phone,
+  Mail,
+  Star,
+  CheckCircle2,
+  Clock,
+  Plus,
+  RotateCcw,
+  Download,
+  UserCheck,
+  Building2,
+  X,
   AlertCircle,
   FileSpreadsheet,
   Send,
@@ -25,7 +27,14 @@ import {
   Briefcase,
   UploadCloud,
   FileText,
-  Trash2
+  Trash2,
+  Sparkles,
+  Loader2,
+  LayoutGrid,
+  List,
+  ChevronLeft,
+  ChevronRight,
+  Award
 } from 'lucide-react';
 
 interface EmployeeBankViewProps {
@@ -49,6 +58,47 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
   const [rehireFilter, setRehireFilter] = useState('All');
   const [recordTypeFilter, setRecordTypeFilter] = useState('All');
   const [minRatingFilter, setMinRatingFilter] = useState<number>(0);
+  const [expRangeFilter, setExpRangeFilter] = useState<string>('All');
+  const [minExpCustom, setMinExpCustom] = useState<string>('');
+  const [maxExpCustom, setMaxExpCustom] = useState<string>('');
+  const [hasResumeFilter, setHasResumeFilter] = useState<'All' | 'yes' | 'no'>('All');
+  const [sortBy, setSortBy] = useState<'newest' | 'exp_desc' | 'exp_asc' | 'rating_desc' | 'name_asc'>('newest');
+
+  // Pagination & View Mode for 2,000+ records
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(25);
+
+  // AI Position Match & Short Summary state
+  const [aiTargetPosition, setAiTargetPosition] = useState<string>('All');
+  const [aiQuery, setAiQuery] = useState<string>('');
+  const [isAiMatching, setIsAiMatching] = useState<boolean>(false);
+  const [aiMatchResult, setAiMatchResult] = useState<{
+    engine: string;
+    summary: string;
+    matchesMap: Record<string, { fitScore: number; shortSummary: string; matchReason: string; rank: number }>;
+  } | null>(null);
+
+  // Bulk Import CSV & Multi-Resume state
+  const [isBulkCsvOpen, setIsBulkCsvOpen] = useState(false);
+  const [csvPreviewRows, setCsvPreviewRows] = useState<Partial<EmployeeBankRecord>[]>([]);
+  const [csvFileName, setCsvFileName] = useState('');
+  const [isBulkImporting, setIsBulkImporting] = useState(false);
+  const [isBulkResumesUploading, setIsBulkResumesUploading] = useState(false);
+  const bulkResumeInputRef = useRef<HTMLInputElement | null>(null);
+  const [formResumeUrl, setFormResumeUrl] = useState<string | undefined>(undefined);
+  const [isParsingSingleResume, setIsParsingSingleResume] = useState(false);
+
+  const getDepartmentForRole = (roleName: string): string => {
+    const r = (roleName || '').toLowerCase();
+    if (r.includes('physio') || r.includes('pilates') || r.includes('wellness')) return 'Physiotherapy & Rehabilitation';
+    if (r.includes('doctor') || r.includes('clinical director')) return 'Clinical Medicine & Pain Management';
+    if (r.includes('front desk') || r.includes('reception')) return 'Front Desk & Patient Relations';
+    if (r.includes('account') || r.includes('finance')) return 'Finance & Accounts';
+    if (r.includes('sales') || r.includes('marketing')) return 'Sales & Marketing';
+    if (r.includes('floor manager') || r.includes('admin')) return 'Clinic Operations & Administration';
+    return 'Clinic Operations & Administration';
+  };
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -66,7 +116,8 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
   const [formPosition, setFormPosition] = useState('Treating Physiotherapist');
   const [formCustomPosition, setFormCustomPosition] = useState('');
   const [formDepartment, setFormDepartment] = useState('Physiotherapy & Rehabilitation');
-  const [formRecordType, setFormRecordType] = useState<string>('Old Employee');
+  const [formRecordType, setFormRecordType] = useState<string>('External Database');
+  const [formBranch, setFormBranch] = useState('Mumbai');
   const [formPreviousCompany, setFormPreviousCompany] = useState('');
   const [formDateOfJoining, setFormDateOfJoining] = useState('');
   const [formLastWorkingDay, setFormLastWorkingDay] = useState('');
@@ -78,6 +129,13 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
   const [formSkills, setFormSkills] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [formError, setFormError] = useState('');
+
+  const effectiveFormRole = formPosition === 'Other' ? (formCustomPosition.trim() || 'Other') : formPosition;
+  const formRoleConfig = useMemo(() => getRoleFormConfig(effectiveFormRole), [effectiveFormRole]);
+  const formSkillsArray = useMemo(
+    () => formSkills.split(',').map(s => s.trim()).filter(Boolean),
+    [formSkills]
+  );
 
   // Resume upload state
   const [resumeFile, setResumeFile] = useState<File | null>(null);
@@ -92,6 +150,8 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
       'Clinical Medicine & Pain Management',
       'Clinic Operations & Administration',
       'Front Desk & Patient Relations',
+      'Finance & Accounts',
+      'Sales & Marketing',
       'Diagnostics & Imaging'
     ]);
     records.forEach(r => { if (r.department) set.add(r.department); });
@@ -104,9 +164,9 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
     return Array.from(set);
   }, [records]);
 
-  // Filtered records
+  // Filtered & sorted records
   const filteredRecords = useMemo(() => {
-    return records.filter(r => {
+    const out = records.filter(r => {
       // Search
       if (searchTerm) {
         const q = searchTerm.toLowerCase();
@@ -117,7 +177,8 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
         const matchesSkills = r.skills?.some(s => s.toLowerCase().includes(q));
         const matchesCompany = r.previousCompany?.toLowerCase().includes(q);
         const matchesNotes = r.notes?.toLowerCase().includes(q);
-        if (!matchesName && !matchesPos && !matchesPhone && !matchesEmail && !matchesSkills && !matchesCompany && !matchesNotes) {
+        const matchesBranch = r.clinicBranch?.toLowerCase().includes(q);
+        if (!matchesName && !matchesPos && !matchesPhone && !matchesEmail && !matchesSkills && !matchesCompany && !matchesNotes && !matchesBranch) {
           return false;
         }
       }
@@ -131,6 +192,23 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
       if (positionFilter !== 'All' && r.position !== positionFilter) {
         return false;
       }
+
+      // Experience range
+      const exp = r.yearsOfExperience ?? 0;
+      if (expRangeFilter === '0-1' && (exp < 0 || exp > 1)) return false;
+      if (expRangeFilter === '1-3' && (exp < 1 || exp > 3)) return false;
+      if (expRangeFilter === '3-5' && (exp < 3 || exp > 5)) return false;
+      if (expRangeFilter === '5-10' && (exp < 5 || exp > 10)) return false;
+      if (expRangeFilter === '10+' && exp < 10) return false;
+      if (expRangeFilter === 'custom') {
+        if (minExpCustom !== '' && exp < Number(minExpCustom)) return false;
+        if (maxExpCustom !== '' && exp > Number(maxExpCustom)) return false;
+      }
+
+      // Resume attached
+      const hasRes = Boolean(r.resumeUrl || r.resumeFileName);
+      if (hasResumeFilter === 'yes' && !hasRes) return false;
+      if (hasResumeFilter === 'no' && hasRes) return false;
 
       // Rehire
       if (rehireFilter !== 'All' && r.rehireEligible !== rehireFilter) {
@@ -149,26 +227,81 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
 
       return true;
     });
-  }, [records, searchTerm, departmentFilter, positionFilter, rehireFilter, recordTypeFilter, minRatingFilter]);
+
+    // Sort (if AI match is active, prioritize AI ranked items first)
+    return [...out].sort((a, b) => {
+      if (aiMatchResult) {
+        const ra = aiMatchResult.matchesMap[a.id]?.rank ?? 99999;
+        const rb = aiMatchResult.matchesMap[b.id]?.rank ?? 99999;
+        if (ra !== rb) return ra - rb;
+      }
+      if (sortBy === 'exp_desc') return (b.yearsOfExperience || 0) - (a.yearsOfExperience || 0);
+      if (sortBy === 'exp_asc') return (a.yearsOfExperience || 0) - (b.yearsOfExperience || 0);
+      if (sortBy === 'rating_desc') return (b.performanceRating || 0) - (a.performanceRating || 0);
+      if (sortBy === 'name_asc') return a.name.localeCompare(b.name);
+      return 0;
+    });
+  }, [records, searchTerm, departmentFilter, positionFilter, expRangeFilter, minExpCustom, maxExpCustom, hasResumeFilter, rehireFilter, recordTypeFilter, minRatingFilter, sortBy, aiMatchResult]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedRecords = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredRecords.slice(start, start + pageSize);
+  }, [filteredRecords, safePage, pageSize]);
 
   // Metrics
   const totalTalent = records.length;
   const rehireEligibleCount = records.filter(r => r.rehireEligible === 'Eligible' || r.rehireEligible === 'Recommended').length;
-  const clinicalStaffCount = records.filter(r => 
-    r.department?.includes('Physio') || 
-    r.department?.includes('Clinical') || 
-    r.position?.toLowerCase().includes('physio') || 
+  const clinicalStaffCount = records.filter(r =>
+    r.department?.includes('Physio') ||
+    r.department?.includes('Clinical') ||
+    r.position?.toLowerCase().includes('physio') ||
     r.position?.toLowerCase().includes('doctor')
   ).length;
   const totalContacted = records.reduce((acc, curr) => acc + (curr.contactCount || 0), 0);
 
-  // File selection handler
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // File selection handler + AI Auto-Fill for Add Employee Modal
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
       setResumeFile(file);
       setResumeFileName(file.name);
       setResumeFileSize((file.size / 1024 / 1024).toFixed(2) + ' MB');
+      setIsParsingSingleResume(true);
+      try {
+        const res = await api.parseResumeForAutoFill(file);
+        if (res.fileUrl) setFormResumeUrl(res.fileUrl);
+        const ex = res.extracted;
+        if (ex) {
+          if (ex.name && !formName) setFormName(ex.name);
+          if (ex.phone && !formPhone) setFormPhone(ex.phone);
+          if (ex.email && !formEmail) setFormEmail(ex.email);
+          if (ex.employer && !formPreviousCompany) setFormPreviousCompany(ex.employer);
+          if (ex.experienceYears !== '' && ex.experienceYears !== null && ex.experienceYears !== undefined && !formExperience) {
+            setFormExperience(ex.experienceYears);
+          }
+          if (Array.isArray(ex.skills) && ex.skills.length > 0 && !formSkills) {
+            setFormSkills(ex.skills.join(', '));
+          }
+          if (ex.notes && !formNotes) setFormNotes(ex.notes);
+          if (ex.positionApplied) {
+            const matched = mpcRoles.find(r => r.toLowerCase() === ex.positionApplied.toLowerCase() || r.toLowerCase().includes(ex.positionApplied.toLowerCase()));
+            if (matched) {
+              setFormPosition(matched);
+              setFormDepartment(getDepartmentForRole(matched));
+            } else {
+              setFormPosition('Other');
+              setFormCustomPosition(ex.positionApplied);
+              setFormDepartment(getDepartmentForRole(ex.positionApplied));
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[EmployeeBank] Single resume auto-fill notice:', err);
+      } finally {
+        setIsParsingSingleResume(false);
+      }
     }
   };
 
@@ -176,7 +309,174 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
     setResumeFile(null);
     setResumeFileName('');
     setResumeFileSize('');
+    setFormResumeUrl(undefined);
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  // Bulk Multi-Resume Upload (AI extracts profiles + short summaries)
+  const handleBulkResumesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    setIsBulkResumesUploading(true);
+    setSyncStatus(`Uploading & AI-extracting ${files.length} resume(s)...`);
+    try {
+      const res = await api.bulkUploadEmployeeBankResumes(files, 'External Database');
+      setSyncStatus(`Successfully imported ${res.importedCount} employee resume(s) with AI short summaries.`);
+      onRefresh();
+    } catch (err: any) {
+      alert('Bulk resume upload error: ' + (err?.message || 'Failed'));
+      setSyncStatus(null);
+    } finally {
+      setIsBulkResumesUploading(false);
+      if (bulkResumeInputRef.current) bulkResumeInputRef.current.value = '';
+    }
+  };
+
+  // CSV line parser supporting quoted fields
+  const parseCsvLine = (line: string): string[] => {
+    const result: string[] = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        result.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    result.push(current.trim());
+    return result;
+  };
+
+  const handleBulkCsvFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCsvFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+      if (lines.length < 2) {
+        alert('CSV file must include a header row and at least 1 employee row.');
+        return;
+      }
+      const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+      const rows: Partial<EmployeeBankRecord>[] = [];
+      for (let i = 1; i < lines.length; i++) {
+        const cols = parseCsvLine(lines[i]);
+        const getCol = (...keys: string[]) => {
+          const idx = headers.findIndex(h => keys.some(k => h.includes(k)));
+          return idx >= 0 ? (cols[idx] || '').trim() : '';
+        };
+        const name = getCol('name', 'fullname', 'employeename');
+        if (!name) continue;
+        const pos = getCol('position', 'role', 'designation') || 'Treating Physiotherapist';
+        const expStr = getCol('experience', 'yrsexp', 'years');
+        const ratingStr = getCol('rating', 'performance');
+        rows.push({
+          name,
+          phone: getCol('phone', 'mobile', 'contact'),
+          email: getCol('email', 'mail'),
+          position: pos,
+          department: getCol('department', 'dept') || 'Physiotherapy & Rehabilitation',
+          clinicBranch: getCol('branch', 'city', 'location') || 'Mumbai',
+          recordType: (getCol('type', 'recordtype') as any) || 'External Database',
+          yearsOfExperience: expStr ? Number(expStr.replace(/[^0-9.]/g, '')) || 0 : 0,
+          previousCompany: getCol('company', 'employer', 'clinic') || undefined,
+          lastDrawnSalary: getCol('salary', 'ctc') || undefined,
+          performanceRating: ratingStr ? Number(ratingStr) || 4 : 4,
+          rehireEligible: (getCol('rehire', 'eligibility') as any) || 'Eligible',
+          skills: getCol('skills', 'skill', 'specialization').split(/[;|,]/).map(s => s.trim()).filter(Boolean),
+          notes: getCol('summary', 'notes', 'profile') || undefined
+        });
+      }
+      setCsvPreviewRows(rows);
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmBulkCsvImport = async () => {
+    if (csvPreviewRows.length === 0) return;
+    setIsBulkImporting(true);
+    try {
+      const res = await api.bulkImportEmployeeBank(csvPreviewRows);
+      setIsBulkCsvOpen(false);
+      setCsvPreviewRows([]);
+      setCsvFileName('');
+      setSyncStatus(`Bulk imported ${res.importedCount} employee profiles into MySQL Talent Bank.`);
+      setCurrentPage(1);
+      onRefresh();
+    } catch (err: any) {
+      alert('Bulk import failed: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setIsBulkImporting(false);
+    }
+  };
+
+  const handleDownloadSampleCsv = () => {
+    const sample = [
+      'Name,Phone,Email,Position,Department,City,Experience Years,Previous Company,Last Salary,Skills,Rating,Rehire Status,Short Profile Summary',
+      '"Dr. Ananya Verma","+91 9820112233","ananya@example.com","Treating Physiotherapist","Physiotherapy & Rehabilitation","Mumbai",4,"Kokilaben Hospital","48000","Manual Therapy; Dry Needling; Spine Rehabilitation",5,"Recommended","MPT Ortho with 4 yrs MSK and post-op spine rehab experience."',
+      '"Rahul Nair","+91 9811223344","rahul.nair@example.com","Consulting Doctor","Clinical Medicine & Pain Management","Navi Mumbai",6,"Apollo Clinic","95000","Differential Diagnosis; Joint Injections; Pain Management",4,"Eligible","MD Physician experienced in interventional pain protocols and OPD clinics."'
+    ].join('\n');
+    const blob = new Blob([sample], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'MPC_Employee_Bank_Sample_Import.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDeleteRecord = async (rec: EmployeeBankRecord) => {
+    if (!window.confirm(`Delete ${rec.name} (${rec.id}) from Employee Data Bank?`)) return;
+    try {
+      await api.deleteEmployeeBankRecord(rec.id);
+      setSyncStatus(`Deleted ${rec.name} from Employee Data Bank.`);
+      onRefresh();
+    } catch (err: any) {
+      alert('Delete failed: ' + (err?.message || 'Unknown error'));
+    }
+  };
+
+  // AI Position Matcher & Short Profile Summary
+  const handleRunAiMatch = async () => {
+    setIsAiMatching(true);
+    try {
+      const targetPos = aiTargetPosition !== 'All' ? aiTargetPosition : (positionFilter !== 'All' ? positionFilter : '');
+      const candidateIds = filteredRecords.length < records.length
+        ? filteredRecords.map(r => r.id)
+        : undefined;
+      const res = await api.aiMatchEmployeeBank({
+        targetPosition: targetPos,
+        query: aiQuery,
+        candidateIds
+      });
+      const map: Record<string, any> = {};
+      (res.matches || []).forEach((m, idx) => {
+        map[m.id] = { ...m, rank: idx + 1 };
+      });
+      setAiMatchResult({
+        engine: res.engine,
+        summary: res.summary,
+        matchesMap: map
+      });
+      setCurrentPage(1);
+    } catch (err: any) {
+      alert('AI match error: ' + (err?.message || 'Failed'));
+    } finally {
+      setIsAiMatching(false);
+    }
   };
 
   // Handle Add Record Submit
@@ -193,11 +493,11 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
     try {
       setIsSubmitting(true);
 
-      let uploadedResumeUrl: string | undefined = undefined;
+      let uploadedResumeUrl: string | undefined = formResumeUrl;
       let finalResumeFileName = resumeFileName;
       let finalResumeFileSize = resumeFileSize;
 
-      if (resumeFile) {
+      if (resumeFile && !uploadedResumeUrl) {
         try {
           const uploadRes = await api.uploadResume(resumeFile);
           if (uploadRes && uploadRes.fileUrl) {
@@ -215,6 +515,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
         email: formEmail.trim(),
         position: finalPos,
         department: formDepartment,
+        clinicBranch: formBranch.trim() || 'Mumbai',
         recordType: formRecordType,
         previousCompany: formPreviousCompany.trim() || undefined,
         dateOfJoining: formDateOfJoining || undefined,
@@ -242,6 +543,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
       setResumeFile(null);
       setResumeFileName('');
       setResumeFileSize('');
+      setFormResumeUrl(undefined);
       if (fileInputRef.current) fileInputRef.current.value = '';
 
       onRefresh();
@@ -277,11 +579,11 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
 
     try {
       await api.reachOutEmployeeBank(
-        reachOutRecord.id, 
-        reachOutChannel, 
+        reachOutRecord.id,
+        reachOutChannel,
         `Outreach via ${reachOutChannel.toUpperCase()}: ${reachOutTemplate}. ${reachOutCustomNote ? 'Note: ' + reachOutCustomNote : ''}`
       );
-      
+
       if (reachOutChannel === 'whatsapp') {
         const url = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
         window.open(url, '_blank');
@@ -364,18 +666,49 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
             Employee Database & Talent Bank · My Pain Clinic Global
           </div>
           <h1 style={{ fontSize: '36px', fontWeight: 300, color: 'var(--cds-ink)', margin: 0, letterSpacing: '-0.02em' }}>
-            Old Employee Data Bank
+            Employee &amp; Talent Data Bank
           </h1>
           <p style={{ fontSize: '15px', color: 'var(--cds-ink-muted)', marginTop: '8px', maxWidth: '800px', lineHeight: 1.5 }}>
-            Central repository of past employee records, external talent profiles, and archived CVs. Search by department, skills, or experience, review attached resumes, and instantly connect via WhatsApp, Email, or Phone.
+            Central repository to store 2,000+ employee resumes and profiles. Filter by role, experience, or skills, view short profile summaries, and reach out for open positions.
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '12px' }}>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            ref={bulkResumeInputRef}
+            type="file"
+            multiple
+            accept=".pdf,.doc,.docx,.txt"
+            onChange={handleBulkResumesUpload}
+            style={{ display: 'none' }}
+          />
+
+          <button
+            type="button"
+            onClick={() => bulkResumeInputRef.current?.click()}
+            disabled={isBulkResumesUploading}
+            className="btn btn-secondary"
+            style={{ display: 'flex', alignItems: 'center', gap: '7px', height: '40px', padding: '0 14px', backgroundColor: '#EDF5FF', borderColor: '#B3D4FF', color: '#0043CE' }}
+            title="Select up to 50 PDF/DOCX resumes at once; AI will auto-extract profiles & short summaries"
+          >
+            {isBulkResumesUploading ? <Loader2 size={15} className="animate-spin" /> : <UploadCloud size={15} />}
+            <span>{isBulkResumesUploading ? 'Extracting Resumes...' : 'Bulk Upload Resumes (AI)'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsBulkCsvOpen(true)}
+            className="btn btn-secondary"
+            style={{ display: 'flex', alignItems: 'center', gap: '7px', height: '40px', padding: '0 14px' }}
+          >
+            <FileSpreadsheet size={15} />
+            <span>Bulk Import CSV (2k+)</span>
+          </button>
+
           <button
             onClick={handleExportCSV}
             className="btn btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', height: '40px', padding: '0 16px' }}
+            style={{ display: 'flex', alignItems: 'center', gap: '7px', height: '40px', padding: '0 14px' }}
           >
             <Download size={15} />
             <span>Export CSV</span>
@@ -384,10 +717,10 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
           <button
             onClick={() => setIsAddModalOpen(true)}
             className="btn btn-primary"
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', height: '40px', padding: '0 18px' }}
+            style={{ display: 'flex', alignItems: 'center', gap: '7px', height: '40px', padding: '0 16px' }}
           >
             <Plus size={16} />
-            <span>+ Add Employee Record</span>
+            <span>Add Employee</span>
           </button>
         </div>
       </div>
@@ -445,29 +778,90 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
 
       {/* 3. Comprehensive Filter Toolbar */}
       <div className="carbon-card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        {/* Search Bar */}
-        <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
-          <div style={{ flex: 1, position: 'relative' }}>
+        {/* Search Bar + Sort + View Mode */}
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ flex: 1, minWidth: '260px', position: 'relative' }}>
             <Search size={16} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--cds-ink-muted)' }} />
             <input
               type="text"
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search employee bank by Name, Position, Skills (e.g. Spine, Manual Therapy), Company, Phone..."
+              onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+              placeholder="Search 2k+ profiles by Name, Position, Skills (e.g. Spine, Manual Therapy), Company, City, Summary..."
               className="form-input"
               style={{ paddingLeft: '40px', height: '42px', fontSize: '14px' }}
             />
           </div>
 
-          {(searchTerm || departmentFilter !== 'All' || positionFilter !== 'All' || rehireFilter !== 'All' || recordTypeFilter !== 'All' || minRatingFilter > 0) && (
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            className="form-select"
+            style={{ width: '185px', height: '42px', fontSize: '13px' }}
+          >
+            <option value="newest">Sort: Newest Added</option>
+            <option value="exp_desc">Experience: High to Low</option>
+            <option value="exp_asc">Experience: Low to High</option>
+            <option value="rating_desc">Rating: High to Low</option>
+            <option value="name_asc">Name: A to Z</option>
+          </select>
+
+          <div style={{ display: 'inline-flex', border: '1px solid var(--cds-hairline)', borderRadius: 'var(--rounded-md)', overflow: 'hidden', height: '42px' }}>
+            <button
+              type="button"
+              onClick={() => setViewMode('cards')}
+              style={{
+                padding: '0 12px',
+                border: 'none',
+                backgroundColor: viewMode === 'cards' ? 'var(--cds-ink)' : '#FFFFFF',
+                color: viewMode === 'cards' ? '#FFFFFF' : 'var(--cds-ink-muted)',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+                fontSize: '12px',
+                fontWeight: 600
+              }}
+            >
+              <LayoutGrid size={14} />
+              <span>Cards</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              style={{
+                padding: '0 12px',
+                border: 'none',
+                borderLeft: '1px solid var(--cds-hairline)',
+                backgroundColor: viewMode === 'table' ? 'var(--cds-ink)' : '#FFFFFF',
+                color: viewMode === 'table' ? '#FFFFFF' : 'var(--cds-ink-muted)',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+                fontSize: '12px',
+                fontWeight: 600
+              }}
+            >
+              <List size={14} />
+              <span>Table</span>
+            </button>
+          </div>
+
+          {(searchTerm || departmentFilter !== 'All' || positionFilter !== 'All' || expRangeFilter !== 'All' || hasResumeFilter !== 'All' || rehireFilter !== 'All' || recordTypeFilter !== 'All' || minRatingFilter > 0 || aiMatchResult) && (
             <button
               onClick={() => {
                 setSearchTerm('');
                 setDepartmentFilter('All');
                 setPositionFilter('All');
+                setExpRangeFilter('All');
+                setMinExpCustom('');
+                setMaxExpCustom('');
+                setHasResumeFilter('All');
                 setRehireFilter('All');
                 setRecordTypeFilter('All');
                 setMinRatingFilter(0);
+                setAiMatchResult(null);
+                setCurrentPage(1);
               }}
               style={{
                 backgroundColor: 'transparent',
@@ -484,13 +878,13 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
               }}
             >
               <RotateCcw size={14} />
-              <span>Reset Filters</span>
+              <span>Reset</span>
             </button>
           )}
         </div>
 
         {/* Filter Dropdowns Grid */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '12px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: '12px' }}>
           {/* Department Filter */}
           <div>
             <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--cds-ink-muted)', display: 'block', marginBottom: '4px' }}>
@@ -498,7 +892,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
             </label>
             <select
               value={departmentFilter}
-              onChange={(e) => setDepartmentFilter(e.target.value)}
+              onChange={(e) => { setDepartmentFilter(e.target.value); setCurrentPage(1); }}
               className="form-select"
               style={{ height: '36px', fontSize: '13px' }}
             >
@@ -516,7 +910,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
             </label>
             <select
               value={positionFilter}
-              onChange={(e) => setPositionFilter(e.target.value)}
+              onChange={(e) => { setPositionFilter(e.target.value); setCurrentPage(1); }}
               className="form-select"
               style={{ height: '36px', fontSize: '13px' }}
             >
@@ -527,40 +921,78 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
             </select>
           </div>
 
-          {/* Rehire Eligibility Filter */}
+          {/* Experience Filter */}
           <div>
             <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--cds-ink-muted)', display: 'block', marginBottom: '4px' }}>
-              REHIRE ELIGIBILITY
+              EXPERIENCE
             </label>
             <select
-              value={rehireFilter}
-              onChange={(e) => setRehireFilter(e.target.value)}
+              value={expRangeFilter}
+              onChange={(e) => { setExpRangeFilter(e.target.value); setCurrentPage(1); }}
               className="form-select"
               style={{ height: '36px', fontSize: '13px' }}
             >
-              <option value="All">All Rehire Statuses</option>
-              <option value="Eligible">Eligible for Rehire</option>
-              <option value="Recommended">Recommended (Top Tier)</option>
+              <option value="All">Any Experience</option>
+              <option value="0-1">0 – 1 Year (Fresher)</option>
+              <option value="1-3">1 – 3 Years</option>
+              <option value="3-5">3 – 5 Years</option>
+              <option value="5-10">5 – 10 Years</option>
+              <option value="10+">10+ Years (Senior)</option>
+              <option value="custom">Custom Min / Max</option>
+            </select>
+          </div>
+
+          {/* Resume Filter */}
+          <div>
+            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--cds-ink-muted)', display: 'block', marginBottom: '4px' }}>
+              RESUME / CV
+            </label>
+            <select
+              value={hasResumeFilter}
+              onChange={(e) => { setHasResumeFilter(e.target.value as any); setCurrentPage(1); }}
+              className="form-select"
+              style={{ height: '36px', fontSize: '13px' }}
+            >
+              <option value="All">All Profiles</option>
+              <option value="yes">Has Resume Attached</option>
+              <option value="no">No Resume Attached</option>
+            </select>
+          </div>
+
+          {/* Rehire / Availability Filter */}
+          <div>
+            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--cds-ink-muted)', display: 'block', marginBottom: '4px' }}>
+              AVAILABILITY / STATUS
+            </label>
+            <select
+              value={rehireFilter}
+              onChange={(e) => { setRehireFilter(e.target.value); setCurrentPage(1); }}
+              className="form-select"
+              style={{ height: '36px', fontSize: '13px' }}
+            >
+              <option value="All">All Statuses</option>
+              <option value="Eligible">Available / Ready to Join</option>
+              <option value="Recommended">Priority / Top Talent</option>
               <option value="Under Review">Under Review</option>
-              <option value="Do Not Rehire">Do Not Rehire</option>
+              <option value="Do Not Rehire">Not Available</option>
             </select>
           </div>
 
           {/* Record Type Filter */}
           <div>
             <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--cds-ink-muted)', display: 'block', marginBottom: '4px' }}>
-              RECORD TYPE
+              SOURCE / TYPE
             </label>
             <select
               value={recordTypeFilter}
-              onChange={(e) => setRecordTypeFilter(e.target.value)}
+              onChange={(e) => { setRecordTypeFilter(e.target.value); setCurrentPage(1); }}
               className="form-select"
               style={{ height: '36px', fontSize: '13px' }}
             >
-              <option value="All">All Types</option>
-              <option value="Old Employee">Old Employee (Previous Staff)</option>
-              <option value="External Database">External Employee Database</option>
-              <option value="Past Candidate">Past Candidate / Talent Bank</option>
+              <option value="All">All Sources</option>
+              <option value="Old Employee">Old Employee</option>
+              <option value="External Database">External Resume Bank</option>
+              <option value="Past Candidate">Past Candidate</option>
               <option value="Contractual">Contractual / Specialist</option>
             </select>
           </div>
@@ -568,34 +1000,139 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
           {/* Minimum Rating */}
           <div>
             <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--cds-ink-muted)', display: 'block', marginBottom: '4px' }}>
-              MINIMUM PERFORMANCE
+              MIN RATING
             </label>
             <select
               value={minRatingFilter}
-              onChange={(e) => setMinRatingFilter(Number(e.target.value))}
+              onChange={(e) => { setMinRatingFilter(Number(e.target.value)); setCurrentPage(1); }}
               className="form-select"
               style={{ height: '36px', fontSize: '13px' }}
             >
-              <option value={0}>Any Performance</option>
-              <option value={5}>★★★★★ (5 Stars Only)</option>
+              <option value={0}>Any Rating</option>
+              <option value={5}>★★★★★ (5 Stars)</option>
               <option value={4}>★★★★☆ (4+ Stars)</option>
               <option value={3}>★★★☆☆ (3+ Stars)</option>
             </select>
           </div>
         </div>
+
+        {expRangeFilter === 'custom' && (
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', paddingTop: '4px' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink-muted)' }}>Custom Experience (Years):</span>
+            <input
+              type="number"
+              min="0"
+              step="0.5"
+              value={minExpCustom}
+              onChange={(e) => { setMinExpCustom(e.target.value); setCurrentPage(1); }}
+              placeholder="Min yrs"
+              className="form-input"
+              style={{ width: '110px', height: '34px', fontSize: '13px' }}
+            />
+            <span>to</span>
+            <input
+              type="number"
+              min="0"
+              step="0.5"
+              value={maxExpCustom}
+              onChange={(e) => { setMaxExpCustom(e.target.value); setCurrentPage(1); }}
+              placeholder="Max yrs"
+              className="form-input"
+              style={{ width: '110px', height: '34px', fontSize: '13px' }}
+            />
+          </div>
+        )}
+
+        {/* AI Position Match & Short Summary Bar */}
+        {records.length > 0 && (
+          <div style={{
+            backgroundColor: '#F4F8FF',
+            border: '1px solid #B3D4FF',
+            borderRadius: '10px',
+            padding: '14px 16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px'
+          }}>
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#0043CE', fontWeight: 650, fontSize: '13px' }}>
+                <Sparkles size={16} />
+                <span>AI Find Best Employees for Joining:</span>
+              </div>
+              <select
+                value={aiTargetPosition}
+                onChange={(e) => setAiTargetPosition(e.target.value)}
+                className="form-select"
+                style={{ width: '210px', height: '36px', fontSize: '13px', backgroundColor: '#FFFFFF' }}
+              >
+                <option value="All">Any Open Position</option>
+                {positions.map(p => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={aiQuery}
+                onChange={(e) => setAiQuery(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleRunAiMatch(); }}
+                placeholder="Requirements (e.g. 3+ yrs spine rehab, dry needling, ready to join)..."
+                className="form-input"
+                style={{ flex: 1, minWidth: '220px', height: '36px', fontSize: '13px', backgroundColor: '#FFFFFF' }}
+              />
+              <button
+                type="button"
+                onClick={handleRunAiMatch}
+                disabled={isAiMatching}
+                className="btn btn-primary"
+                style={{ height: '36px', padding: '0 14px', fontSize: '12px', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '6px' }}
+              >
+                {isAiMatching ? <Loader2 size={14} className="animate-spin" /> : <Award size={14} />}
+                <span>{isAiMatching ? 'Matching...' : 'AI Match & Summarize'}</span>
+              </button>
+            </div>
+
+            {aiMatchResult && (
+              <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #D0E2FF', borderRadius: '8px', padding: '10px 14px', fontSize: '13px', color: 'var(--cds-ink)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                <div>
+                  <span className="badge badge-blue" style={{ fontSize: '11px', marginRight: '8px' }}>{aiMatchResult.engine}</span>
+                  <span>{aiMatchResult.summary}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAiMatchResult(null)}
+                  style={{ border: 'none', background: 'transparent', color: '#DA1E28', fontSize: '12px', cursor: 'pointer', fontWeight: 600 }}
+                >
+                  Clear AI Ranking
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 4. Results List / Cards */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
           <div style={{ fontSize: '14px', color: 'var(--cds-ink-muted)' }}>
-            Showing <strong>{filteredRecords.length}</strong> of <strong>{records.length}</strong> employee records
+            Showing <strong>{filteredRecords.length === 0 ? 0 : (safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredRecords.length)}</strong> of <strong>{filteredRecords.length}</strong> matching ({records.length} total in bank)
           </div>
-          {syncStatus && (
-            <span style={{ fontSize: '12px', color: 'var(--cds-semantic-success)' }}>
-              {syncStatus}
-            </span>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            {syncStatus && (
+              <span style={{ fontSize: '12px', color: 'var(--cds-semantic-success)', fontWeight: 600 }}>
+                {syncStatus}
+              </span>
+            )}
+            <select
+              value={pageSize}
+              onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
+              className="form-select"
+              style={{ height: '32px', fontSize: '12px', width: '115px' }}
+            >
+              <option value={25}>25 / page</option>
+              <option value={50}>50 / page</option>
+              <option value={100}>100 / page</option>
+            </select>
+          </div>
         </div>
 
         {filteredRecords.length === 0 ? (
@@ -605,7 +1142,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
               No Employee Records Match Current Filters
             </h3>
             <p style={{ fontSize: '14px', color: 'var(--cds-ink-muted)', maxWidth: '480px', margin: '0 auto 20px' }}>
-              {records.length === 0 
+              {records.length === 0
                 ? 'Your employee data bank is currently empty. Add an old employee record with their details and resume to populate this bank.'
                 : 'Try adjusting your search query, department, or rehire status filters.'}
             </p>
@@ -620,20 +1157,112 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
               </button>
             )}
           </div>
+        ) : viewMode === 'table' ? (
+          <div className="carbon-card" style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', minWidth: '920px', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  <th style={{ padding: '12px 16px', whiteSpace: 'nowrap' }}>Employee</th>
+                  <th style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>Role & Dept</th>
+                  <th style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>Exp & Rating</th>
+                  <th style={{ padding: '12px 14px' }}>Short Profile Summary</th>
+                  <th style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>Resume</th>
+                  <th style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>Status</th>
+                  <th style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>Reach Out</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginatedRecords.map((r) => {
+                  const resumeHref = r.resumeUrl || (r.resumeFileName ? `/uploads/${r.resumeFileName}` : null);
+                  const aiMatch = aiMatchResult?.matchesMap[r.id];
+                  const shortSummary = aiMatch?.shortSummary || r.notes || r.reasonForLeaving || `${r.position} · ${r.yearsOfExperience || 0} yrs exp`;
+                  return (
+                    <tr key={r.id}>
+                      <td style={{ padding: '12px 16px' }}>
+                        <div style={{ fontWeight: 600, color: 'var(--cds-ink)' }}>{r.name}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>{r.phone || r.email || r.id}</div>
+                      </td>
+                      <td style={{ padding: '12px 14px' }}>
+                        <div style={{ fontWeight: 500, color: 'var(--cds-primary)', fontSize: '13px' }}>{r.position}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>{r.department}</div>
+                      </td>
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 600, fontSize: '13px' }}>{r.yearsOfExperience || 0} yrs</div>
+                        <div style={{ fontSize: '11px', color: '#8E6A00' }}>{'★'.repeat(r.performanceRating || 4)}</div>
+                      </td>
+                      <td style={{ padding: '12px 14px', maxWidth: '300px', fontSize: '12px', color: 'var(--cds-ink-muted)', lineHeight: 1.4 }}>
+                        {aiMatch && (
+                          <span className="badge badge-blue" style={{ fontSize: '10px', marginRight: '6px' }}>
+                            #{aiMatch.rank} · {aiMatch.fitScore}/100
+                          </span>
+                        )}
+                        {shortSummary}
+                      </td>
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        {resumeHref ? (
+                          <a href={resumeHref} target="_blank" rel="noopener noreferrer" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-primary)', textDecoration: 'none' }}>
+                            View CV
+                          </a>
+                        ) : (
+                          <span style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>—</span>
+                        )}
+                      </td>
+                      <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
+                        <span className={`badge ${r.rehireEligible === 'Recommended' ? 'badge-blue' :
+                            r.rehireEligible === 'Eligible' ? 'badge-green' :
+                              r.rehireEligible === 'Under Review' ? 'badge-amber' : 'badge-rose'
+                          }`} style={{ fontSize: '11px' }}>
+                          {r.rehireEligible}
+                        </span>
+                      </td>
+                      <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', gap: '6px' }}>
+                          <button
+                            onClick={() => { setReachOutRecord(r); setReachOutChannel('whatsapp'); }}
+                            className="btn"
+                            style={{ height: '30px', padding: '0 10px', fontSize: '11px', backgroundColor: '#DEFBE6', color: '#198038', border: '1px solid #A7F0BA' }}
+                          >
+                            WhatsApp
+                          </button>
+                          <button
+                            onClick={() => { setReachOutRecord(r); setReachOutChannel('email'); }}
+                            className="btn btn-secondary"
+                            style={{ height: '30px', padding: '0 8px', fontSize: '11px' }}
+                            title="Email"
+                          >
+                            <Mail size={13} />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteRecord(r)}
+                            className="btn"
+                            style={{ height: '30px', padding: '0 8px', fontSize: '11px', backgroundColor: '#FFF1F1', color: '#DA1E28', border: '1px solid #FFD7D9' }}
+                            title="Delete Employee Record"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))', gap: '16px' }}>
-            {filteredRecords.map((r) => {
+            {paginatedRecords.map((r) => {
               const isEligible = r.rehireEligible === 'Eligible' || r.rehireEligible === 'Recommended';
               const resumeHref = r.resumeUrl || (r.resumeFileName ? `/uploads/${r.resumeFileName}` : null);
+              const aiMatch = aiMatchResult?.matchesMap[r.id];
 
               return (
-                <div 
-                  key={r.id} 
-                  className="carbon-card" 
-                  style={{ 
-                    padding: '24px', 
-                    display: 'flex', 
-                    flexDirection: 'column', 
+                <div
+                  key={r.id}
+                  className="carbon-card"
+                  style={{
+                    padding: '24px',
+                    display: 'flex',
+                    flexDirection: 'column',
                     justifyContent: 'space-between',
                     borderLeft: isEligible ? '4px solid var(--cds-semantic-success)' : '4px solid var(--cds-hairline)'
                   }}
@@ -665,11 +1294,10 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                       </div>
 
                       {/* Rehire Badge */}
-                      <span className={`badge ${
-                        r.rehireEligible === 'Recommended' ? 'badge-blue' :
-                        r.rehireEligible === 'Eligible' ? 'badge-green' :
-                        r.rehireEligible === 'Under Review' ? 'badge-amber' : 'badge-red'
-                      }`} style={{ fontSize: '11px', whiteSpace: 'nowrap' }}>
+                      <span className={`badge ${r.rehireEligible === 'Recommended' ? 'badge-blue' :
+                          r.rehireEligible === 'Eligible' ? 'badge-green' :
+                            r.rehireEligible === 'Under Review' ? 'badge-amber' : 'badge-red'
+                        }`} style={{ fontSize: '11px', whiteSpace: 'nowrap' }}>
                         {r.rehireEligible}
                       </span>
                     </div>
@@ -680,11 +1308,11 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                         <span style={{ color: 'var(--cds-ink-muted)' }}>Rating:</span>
                         <div style={{ display: 'flex', color: '#F1C21B' }}>
                           {[1, 2, 3, 4, 5].map((star) => (
-                            <Star 
-                              key={star} 
-                              size={13} 
-                              fill={(r.performanceRating || 4) >= star ? '#F1C21B' : 'transparent'} 
-                              stroke={(r.performanceRating || 4) >= star ? '#F1C21B' : 'var(--cds-ink-muted)'} 
+                            <Star
+                              key={star}
+                              size={13}
+                              fill={(r.performanceRating || 4) >= star ? '#F1C21B' : 'transparent'}
+                              stroke={(r.performanceRating || 4) >= star ? '#F1C21B' : 'var(--cds-ink-muted)'}
                             />
                           ))}
                         </div>
@@ -722,7 +1350,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                     {/* Resume Download / View Button if available */}
                     {resumeHref && (
                       <div style={{ margin: '10px 0' }}>
-                        <a 
+                        <a
                           href={resumeHref}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -746,6 +1374,35 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                       </div>
                     )}
 
+                    {/* AI Match Banner & Short Profile Summary */}
+                    {(aiMatch || r.notes) && (
+                      <div style={{
+                        fontSize: '12px',
+                        color: 'var(--cds-ink)',
+                        marginBottom: '10px',
+                        lineHeight: 1.45,
+                        backgroundColor: aiMatch ? '#F4F8FF' : '#F8FAFC',
+                        borderLeft: aiMatch ? '3px solid #0F62FE' : '3px solid #8D8D8D',
+                        padding: '8px 12px',
+                        borderRadius: '4px'
+                      }}>
+                        {aiMatch && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                            <span style={{ fontWeight: 700, color: '#0043CE', fontSize: '11px' }}>
+                              #{aiMatch.rank} AI Match · {aiMatch.fitScore}/100
+                            </span>
+                            <span style={{ fontSize: '11px', color: '#0E6027', fontWeight: 600 }}>
+                              {aiMatch.matchReason}
+                            </span>
+                          </div>
+                        )}
+                        <div>
+                          <strong style={{ color: 'var(--cds-ink)' }}>Profile Summary: </strong>
+                          {aiMatch?.shortSummary || r.notes}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Reason for Leaving & Handover */}
                     {r.reasonForLeaving && (
                       <div style={{ fontSize: '12px', color: 'var(--cds-ink-muted)', marginBottom: '10px', lineHeight: 1.4, backgroundColor: '#FFFFFF', padding: '8px 12px', border: '1px solid var(--cds-hairline)', borderRadius: 'var(--rounded-sm)' }}>
@@ -758,14 +1415,14 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                     {r.skills && r.skills.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '16px' }}>
                         {r.skills.map((s, idx) => (
-                          <span 
-                            key={idx} 
+                          <span
+                            key={idx}
                             onClick={() => setSearchTerm(s)}
-                            style={{ 
-                              fontSize: '11px', 
-                              backgroundColor: '#EDF5FF', 
-                              color: 'var(--cds-primary)', 
-                              padding: '2px 8px', 
+                            style={{
+                              fontSize: '11px',
+                              backgroundColor: '#EDF5FF',
+                              color: 'var(--cds-primary)',
+                              padding: '2px 8px',
                               borderRadius: '4px',
                               cursor: 'pointer'
                             }}
@@ -794,12 +1451,12 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                         setReachOutChannel('whatsapp');
                       }}
                       className="btn"
-                      style={{ 
-                        flex: 1, 
-                        height: '36px', 
-                        fontSize: '12px', 
-                        backgroundColor: '#DEFBE6', 
-                        color: '#198038', 
+                      style={{
+                        flex: 1,
+                        height: '36px',
+                        fontSize: '12px',
+                        backgroundColor: '#DEFBE6',
+                        color: '#198038',
                         border: '1px solid #A7F0BA',
                         display: 'flex',
                         alignItems: 'center',
@@ -818,11 +1475,11 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                         setReachOutChannel('email');
                       }}
                       className="btn btn-secondary"
-                      style={{ 
-                        height: '36px', 
-                        padding: '0 12px', 
-                        display: 'flex', 
-                        alignItems: 'center', 
+                      style={{
+                        height: '36px',
+                        padding: '0 12px',
+                        display: 'flex',
+                        alignItems: 'center',
                         justifyContent: 'center',
                         gap: '4px',
                         fontSize: '12px'
@@ -838,11 +1495,11 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                         setReachOutChannel('phone');
                       }}
                       className="btn btn-secondary"
-                      style={{ 
-                        height: '36px', 
-                        padding: '0 12px', 
-                        display: 'flex', 
-                        alignItems: 'center', 
+                      style={{
+                        height: '36px',
+                        padding: '0 12px',
+                        display: 'flex',
+                        alignItems: 'center',
                         justifyContent: 'center',
                         gap: '4px',
                         fontSize: '12px'
@@ -851,10 +1508,68 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                     >
                       <Phone size={14} />
                     </button>
+
+                    <button
+                      onClick={() => handleDeleteRecord(r)}
+                      className="btn"
+                      style={{
+                        height: '36px',
+                        padding: '0 12px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: '#FFF1F1',
+                        color: '#DA1E28',
+                        border: '1px solid #FFD7D9',
+                        cursor: 'pointer'
+                      }}
+                      title="Delete Employee Record"
+                    >
+                      <Trash2 size={14} />
+                    </button>
                   </div>
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* Pagination Bar for 2k+ scale */}
+        {filteredRecords.length > pageSize && (
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: '12px 16px',
+            backgroundColor: '#FFFFFF',
+            border: '1px solid var(--cds-hairline)',
+            borderRadius: 'var(--rounded-md)'
+          }}>
+            <div style={{ fontSize: '13px', color: 'var(--cds-ink-muted)' }}>
+              Page <strong>{safePage}</strong> of <strong>{totalPages}</strong> ({filteredRecords.length} matching records)
+            </div>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                className="btn btn-secondary"
+                style={{ height: '32px', padding: '0 10px', fontSize: '12px' }}
+              >
+                <ChevronLeft size={14} />
+                <span>Prev</span>
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                className="btn btn-secondary"
+                style={{ height: '32px', padding: '0 10px', fontSize: '12px' }}
+              >
+                <span>Next</span>
+                <ChevronRight size={14} />
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -867,10 +1582,10 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
               <div>
                 <div style={{ fontSize: '13px', color: 'var(--cds-primary)' }}>Employee Database · MPC Global</div>
                 <h2 style={{ fontSize: '22px', fontWeight: 300, color: 'var(--cds-ink)', margin: 0 }}>
-                  Add Old Employee Record to Database
+                  Add Employee Profile to Talent Bank
                 </h2>
               </div>
-              <button 
+              <button
                 onClick={() => setIsAddModalOpen(false)}
                 style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--cds-ink-muted)' }}
               >
@@ -886,6 +1601,53 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
             )}
 
             <form onSubmit={handleAddSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {/* Resume / CV Upload at Top (AI Auto-Fill) */}
+              <div style={{ backgroundColor: '#F4F8FF', border: '1px dashed #78A9FF', borderRadius: 'var(--rounded-md)', padding: '14px 16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <label style={{ fontSize: '13px', fontWeight: 650, color: 'var(--cds-ink)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Sparkles size={15} color="var(--cds-primary)" />
+                    <span>Upload Resume / CV First (AI Auto-Fill)</span>
+                  </label>
+                  {resumeFile && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveResume}
+                      style={{ background: 'transparent', border: 'none', color: 'var(--cds-semantic-error)', fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      <Trash2 size={13} />
+                      <span>Remove</span>
+                    </button>
+                  )}
+                </div>
+
+                {!resumeFile ? (
+                  <div>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".pdf,.doc,.docx"
+                      onChange={handleFileChange}
+                      style={{ fontSize: '13px', width: '100%' }}
+                    />
+                    <div style={{ fontSize: '11px', color: 'var(--cds-ink-muted)', marginTop: '4px' }}>
+                      AI will automatically extract name, role, experience, skills &amp; short profile summary from the resume.
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', backgroundColor: '#FFFFFF', padding: '10px 14px', borderRadius: 'var(--rounded-sm)', border: '1px solid var(--cds-hairline)' }}>
+                    {isParsingSingleResume ? <Loader2 size={18} color="var(--cds-primary)" className="animate-spin" /> : <FileText size={20} color="#198038" />}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--cds-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {resumeFileName}
+                      </div>
+                      <div style={{ fontSize: '11px', color: isParsingSingleResume ? 'var(--cds-primary)' : '#0E6027' }}>
+                        {isParsingSingleResume ? 'AI extracting candidate details...' : `${resumeFileSize} · Auto-filled & ready to save`}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '14px' }}>
                 <div>
                   <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
@@ -896,7 +1658,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                     required
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
-                    placeholder="e.g. Dr. Rajesh Sharma"
+                    placeholder={formRoleConfig.namePlaceholder}
                     className="form-input"
                   />
                 </div>
@@ -908,8 +1670,12 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                   <select
                     value={formPosition}
                     onChange={(e) => {
-                      setFormPosition(e.target.value);
-                      if (e.target.value !== 'Other') setFormCustomPosition('');
+                      const val = e.target.value;
+                      setFormPosition(val);
+                      if (val !== 'Other') {
+                        setFormCustomPosition('');
+                        setFormDepartment(getDepartmentForRole(val));
+                      }
                     }}
                     className="form-select"
                   >
@@ -925,7 +1691,10 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                         required
                         autoFocus
                         value={formCustomPosition}
-                        onChange={(e) => setFormCustomPosition(e.target.value)}
+                        onChange={(e) => {
+                          setFormCustomPosition(e.target.value);
+                          setFormDepartment(getDepartmentForRole(e.target.value));
+                        }}
                         placeholder="Specify custom designation"
                         className="form-input"
                       />
@@ -955,7 +1724,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                     type="email"
                     value={formEmail}
                     onChange={(e) => setFormEmail(e.target.value)}
-                    placeholder="name@example.com"
+                    placeholder={formRoleConfig.emailPlaceholder}
                     className="form-input"
                   />
                 </div>
@@ -993,172 +1762,153 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
 
                 <div>
                   <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
-                    Previous Employer / Organization
+                    {formRoleConfig.employerLabel}
                   </label>
                   <input
                     type="text"
                     value={formPreviousCompany}
                     onChange={(e) => setFormPreviousCompany(e.target.value)}
-                    placeholder="e.g. MPC Global Bandra / Apollo / Fortis"
+                    placeholder={formRoleConfig.employerPlaceholder}
                     className="form-input"
                   />
                 </div>
 
                 <div>
                   <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
-                    Total Clinical Experience (Years)
+                    {formRoleConfig.experienceLabel}
                   </label>
                   <input
                     type="number"
                     step="0.5"
                     value={formExperience}
                     onChange={(e) => setFormExperience(e.target.value)}
+                    placeholder={formRoleConfig.experiencePlaceholder}
                     className="form-input"
                   />
                 </div>
 
                 <div>
                   <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
-                    Date of Joining
+                    Current City / Location
                   </label>
                   <input
-                    type="date"
-                    value={formDateOfJoining}
-                    onChange={(e) => setFormDateOfJoining(e.target.value)}
+                    type="text"
+                    value={formBranch}
+                    onChange={(e) => setFormBranch(e.target.value)}
+                    placeholder="e.g. Mumbai / Navi Mumbai / Pune"
                     className="form-input"
                   />
                 </div>
 
                 <div>
                   <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
-                    Last Working Day (LWD)
-                  </label>
-                  <input
-                    type="date"
-                    value={formLastWorkingDay}
-                    onChange={(e) => setFormLastWorkingDay(e.target.value)}
-                    className="form-input"
-                  />
-                </div>
-
-                <div>
-                  <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
-                    Last Drawn Salary (₹/month)
+                    Current / Expected Salary (₹/month)
                   </label>
                   <input
                     type="text"
                     value={formLastSalary}
                     onChange={(e) => setFormLastSalary(e.target.value)}
-                    placeholder="e.g. 55000"
+                    placeholder={formRoleConfig.expectedSalaryPlaceholder}
                     className="form-input"
                   />
                 </div>
 
                 <div>
                   <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
-                    Performance Rating (1-5 Stars)
+                    Profile Rating (1-5 Stars)
                   </label>
                   <select
                     value={formRating}
                     onChange={(e) => setFormRating(Number(e.target.value))}
                     className="form-select"
                   >
-                    <option value={5}>★★★★★ (5 Stars - Top Performer)</option>
-                    <option value={4}>★★★★☆ (4 Stars - Strong Contributor)</option>
+                    <option value={5}>★★★★★ (5 Stars - Top Talent)</option>
+                    <option value={4}>★★★★☆ (4 Stars - Strong Profile)</option>
                     <option value={3}>★★★☆☆ (3 Stars - Average)</option>
-                    <option value={2}>★★☆☆☆ (2 Stars - Needs Improvement)</option>
-                    <option value={1}>★☆☆☆☆ (1 Star - Poor)</option>
+                    <option value={2}>★★☆☆☆ (2 Stars - Below Average)</option>
+                    <option value={1}>★☆☆☆☆ (1 Star - Low Fit)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
+                    Availability / Hiring Status
+                  </label>
+                  <select
+                    value={formRehire}
+                    onChange={(e) => setFormRehire(e.target.value as any)}
+                    className="form-select"
+                  >
+                    <option value="Eligible">Available / Ready to Join</option>
+                    <option value="Recommended">Priority / Top Talent</option>
+                    <option value="Under Review">Under Review</option>
+                    <option value="Do Not Rehire">Not Available</option>
                   </select>
                 </div>
               </div>
 
-              <div>
-                <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
-                  Rehire Eligibility
-                </label>
-                <select
-                  value={formRehire}
-                  onChange={(e) => setFormRehire(e.target.value as any)}
-                  className="form-select"
-                >
-                  <option value="Eligible">Eligible for Rehire (Clean Exit / Positive Record)</option>
-                  <option value="Recommended">Recommended (Priority Talent)</option>
-                  <option value="Under Review">Under Review</option>
-                  <option value="Do Not Rehire">Do Not Rehire</option>
-                </select>
-              </div>
+              {formRecordType === 'Old Employee' && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '14px', padding: '12px', backgroundColor: '#F8F9FA', border: '1px solid var(--cds-hairline)', borderRadius: '8px' }}>
+                  <div>
+                    <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
+                      Date of Joining
+                    </label>
+                    <input
+                      type="date"
+                      value={formDateOfJoining}
+                      onChange={(e) => setFormDateOfJoining(e.target.value)}
+                      className="form-input"
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
+                      Last Working Day (LWD)
+                    </label>
+                    <input
+                      type="date"
+                      value={formLastWorkingDay}
+                      onChange={(e) => setFormLastWorkingDay(e.target.value)}
+                      className="form-input"
+                    />
+                  </div>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
+                      Exit / Handover Notes (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={formReason}
+                      onChange={(e) => setFormReason(e.target.value)}
+                      placeholder="e.g. Relocated / Clean handover"
+                      className="form-input"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
-                  Skills & Specializations (Comma Separated)
+                  {formRoleConfig.skillsSectionLabel}
                 </label>
-                <input
-                  type="text"
-                  value={formSkills}
-                  onChange={(e) => setFormSkills(e.target.value)}
-                  placeholder="e.g. Spine Mobilization, Chiropractic Decompression, Dry Needling, Sports Rehab"
-                  className="form-input"
+                <SkillsAutocomplete
+                  selectedSkills={formSkillsArray}
+                  onChange={(skills) => setFormSkills(skills.join(', '))}
+                  suggestions={formRoleConfig.suggestedSkills}
+                  placeholder={`Type to add ${effectiveFormRole} skills (e.g. ${formRoleConfig.suggestedSkills.slice(0, 2).join(', ')})...`}
                 />
               </div>
 
               <div>
                 <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '4px' }}>
-                  Reason for Leaving & Clinic Handover Notes
+                  Short Profile Summary ({effectiveFormRole})
                 </label>
                 <textarea
                   rows={2}
-                  value={formReason}
-                  onChange={(e) => setFormReason(e.target.value)}
-                  placeholder="e.g. Relocated / Career upgrade; good relations and clean handover."
+                  value={formNotes}
+                  onChange={(e) => setFormNotes(e.target.value)}
+                  placeholder={formRoleConfig.notesPlaceholder}
                   className="form-textarea"
                 />
-              </div>
-
-              {/* Resume / CV Upload Section */}
-              <div style={{ backgroundColor: '#F8F9FA', border: '1px dashed var(--cds-hairline-strong, #8D8D8D)', borderRadius: 'var(--rounded-md)', padding: '16px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--cds-ink)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <UploadCloud size={16} color="var(--cds-primary)" />
-                    <span>Upload Resume / CV (PDF, DOCX)</span>
-                  </label>
-                  {resumeFile && (
-                    <button
-                      type="button"
-                      onClick={handleRemoveResume}
-                      style={{ background: 'transparent', border: 'none', color: 'var(--cds-semantic-error)', fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-                    >
-                      <Trash2 size={13} />
-                      <span>Remove</span>
-                    </button>
-                  )}
-                </div>
-
-                {!resumeFile ? (
-                  <div>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept=".pdf,.doc,.docx"
-                      onChange={handleFileChange}
-                      style={{ fontSize: '13px', width: '100%' }}
-                    />
-                    <div style={{ fontSize: '11px', color: 'var(--cds-ink-muted)', marginTop: '4px' }}>
-                      Attach candidate CV or previous portfolio to review anytime directly from the talent bank.
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', backgroundColor: '#FFFFFF', padding: '10px 14px', borderRadius: 'var(--rounded-sm)', border: '1px solid var(--cds-hairline)' }}>
-                    <FileText size={20} color="var(--cds-primary)" />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--cds-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {resumeFileName}
-                      </div>
-                      <div style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>
-                        {resumeFileSize} · Ready to save with profile
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '12px' }}>
@@ -1200,7 +1950,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                   {reachOutRecord.position} · {reachOutRecord.phone || reachOutRecord.email}
                 </div>
               </div>
-              <button 
+              <button
                 onClick={() => setReachOutRecord(null)}
                 style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--cds-ink-muted)' }}
               >
@@ -1356,8 +2106,96 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                   <Send size={15} />
                   <span>
                     {reachOutChannel === 'whatsapp' ? 'Open WhatsApp & Log' :
-                     reachOutChannel === 'email' ? 'Compose Email & Log' : 'Initiate Call & Log'}
+                      reachOutChannel === 'email' ? 'Compose Email & Log' : 'Initiate Call & Log'}
                   </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. Bulk CSV Import Modal (2,000+ Employee Profiles) */}
+      {isBulkCsvOpen && (
+        <div className="modal-overlay" style={{ zIndex: 1100 }}>
+          <div className="modal-content" style={{ maxWidth: '640px', width: '92%', padding: '28px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid var(--cds-hairline)', paddingBottom: '14px', marginBottom: '18px' }}>
+              <div>
+                <h2 style={{ fontSize: '20px', fontWeight: 500, color: 'var(--cds-ink)', margin: 0 }}>
+                  Bulk Import Employee Profiles (CSV)
+                </h2>
+                <p style={{ fontSize: '13px', color: 'var(--cds-ink-muted)', marginTop: '4px' }}>
+                  Import up to 5,000 employee profiles with experience, skills, and short summaries in one batch.
+                </p>
+              </div>
+              <button
+                onClick={() => { setIsBulkCsvOpen(false); setCsvPreviewRows([]); setCsvFileName(''); }}
+                style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--cds-ink-muted)' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#F4F8FF', border: '1px solid #B3D4FF', borderRadius: '8px', padding: '12px 14px' }}>
+                <span style={{ fontSize: '12px', color: '#0043CE' }}>
+                  Need the exact CSV column format?
+                </span>
+                <button
+                  type="button"
+                  onClick={handleDownloadSampleCsv}
+                  className="btn btn-secondary"
+                  style={{ height: '30px', fontSize: '12px', padding: '0 10px' }}
+                >
+                  Download Sample CSV
+                </button>
+              </div>
+
+              <div style={{ border: '1.5px dashed var(--cds-hairline)', borderRadius: '10px', padding: '24px', textAlign: 'center', backgroundColor: '#F8F9FA' }}>
+                <input
+                  type="file"
+                  accept=".csv"
+                  onChange={handleBulkCsvFileSelect}
+                  style={{ fontSize: '13px' }}
+                />
+                {csvFileName && (
+                  <div style={{ marginTop: '10px', fontSize: '13px', fontWeight: 600, color: '#0E6027' }}>
+                    Loaded {csvPreviewRows.length} valid employee record(s) from {csvFileName}
+                  </div>
+                )}
+              </div>
+
+              {csvPreviewRows.length > 0 && (
+                <div style={{ maxHeight: '180px', overflowY: 'auto', border: '1px solid var(--cds-hairline)', borderRadius: '8px', padding: '10px', fontSize: '12px' }}>
+                  {csvPreviewRows.slice(0, 8).map((row, i) => (
+                    <div key={i} style={{ padding: '4px 0', borderBottom: '1px solid #F0F0F0', display: 'flex', justifyContent: 'space-between' }}>
+                      <strong>{row.name}</strong>
+                      <span style={{ color: 'var(--cds-ink-muted)' }}>{row.position} · {row.yearsOfExperience || 0} yrs</span>
+                    </div>
+                  ))}
+                  {csvPreviewRows.length > 8 && (
+                    <div style={{ paddingTop: '6px', color: 'var(--cds-ink-muted)', fontStyle: 'italic' }}>
+                      + {csvPreviewRows.length - 8} more record(s) ready to import...
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() => { setIsBulkCsvOpen(false); setCsvPreviewRows([]); setCsvFileName(''); }}
+                  className="btn btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={csvPreviewRows.length === 0 || isBulkImporting}
+                  onClick={handleConfirmBulkCsvImport}
+                  className="btn btn-primary"
+                >
+                  {isBulkImporting ? 'Importing...' : `Import ${csvPreviewRows.length} Employee(s)`}
                 </button>
               </div>
             </div>
