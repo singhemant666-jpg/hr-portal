@@ -5,7 +5,9 @@ import fs from 'fs';
 import { db } from '../data/db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { EmployeeBankRecord } from '../../src/types';
-import { parseResumeWithTrainedAI, parseResumeTextWithTrainedAI } from '../utils/aiResumeProfileParser';
+import { parseResumeWithTrainedAI, parseResumeTextWithTrainedAI, parseMultipleResumePagesWithTrainedAI } from '../utils/aiResumeProfileParser';
+import { isImageFile, mergeImagePagesIntoSingleResume } from '../utils/mergeResumePages';
+import { findDuplicateEmployeeBankRecord } from '../utils/employeeDuplicateCheck';
 import { extractTextFromBuffer } from '../utils/resumeExtractor';
 
 const router = express.Router();
@@ -145,6 +147,15 @@ router.post('/', authenticate, (req: AuthRequest, res) => {
     createdAt: now,
     updatedAt: now
   };
+
+  const duplicate = findDuplicateEmployeeBankRecord(newRecord, db.employeeBank);
+  if (duplicate) {
+    return res.status(409).json({
+      error: `Duplicate employee skipped: "${newRecord.name}" already exists in the Employee Data Bank (ID: ${duplicate.existing.id}, matched by ${duplicate.reason}).`,
+      duplicateId: duplicate.existing.id,
+      reason: duplicate.reason
+    });
+  }
 
   db.addEmployeeBankRecord(newRecord);
 
@@ -294,6 +305,8 @@ router.post('/bulk-import', authenticate, async (req: AuthRequest, res) => {
     const now = new Date().toISOString();
     const year = new Date().getFullYear();
     const prepared: EmployeeBankRecord[] = [];
+    const skippedDuplicates: Array<{ name: string; matchedId: string; reason: string }> = [];
+    const checkPool: EmployeeBankRecord[] = [...db.employeeBank];
 
     rows.forEach((row: any, idx: number) => {
       const name = String(row.name || '').trim();
@@ -309,7 +322,7 @@ router.post('/bulk-import', authenticate, async (req: AuthRequest, res) => {
       const summaryNote = String(row.notes || row.summary || '').trim() ||
         `${position} with ${isNaN(exp) ? 0 : exp} yrs experience${row.previousCompany ? ` (previously at ${row.previousCompany})` : ''}. Skills: ${skillsArr.slice(0, 4).join(', ')}.`;
 
-      prepared.push({
+      const candidateRecord: EmployeeBankRecord = {
         id: `EB-${year}-${String(Date.now()).slice(-4)}${String(idx).padStart(3, '0')}`,
         employeeId: row.employeeId || undefined,
         name,
@@ -336,7 +349,16 @@ router.post('/bulk-import', authenticate, async (req: AuthRequest, res) => {
         contactCount: 0,
         createdAt: now,
         updatedAt: now
-      });
+      };
+
+      const dup = findDuplicateEmployeeBankRecord(candidateRecord, checkPool);
+      if (dup) {
+        skippedDuplicates.push({ name: candidateRecord.name, matchedId: dup.existing.id, reason: dup.reason });
+        return;
+      }
+
+      prepared.push(candidateRecord);
+      checkPool.push(candidateRecord);
     });
 
     await db.addEmployeeBankRecordsBulk(prepared);
@@ -347,12 +369,14 @@ router.post('/bulk-import', authenticate, async (req: AuthRequest, res) => {
       role: req.user?.role || 'hr_manager',
       action: 'EMPLOYEE_BANK_BULK_IMPORT',
       target: `${prepared.length} profiles`,
-      details: `Bulk imported ${prepared.length} employee profiles into Employee Data Bank.`
+      details: `Bulk imported ${prepared.length} employee profiles into Employee Data Bank (skipped ${skippedDuplicates.length} duplicates).`
     });
 
     res.status(201).json({
       success: true,
       importedCount: prepared.length,
+      skippedCount: skippedDuplicates.length,
+      skippedDuplicates,
       records: prepared
     });
   } catch (err: any) {
@@ -451,21 +475,43 @@ router.post('/bulk-upload-resumes', authenticate, bulkResumeUpload.array('resume
       }
     }
 
-    await db.addEmployeeBankRecordsBulk(results);
+    // Filter out duplicates matching existing DB records or earlier files in the same batch
+    const uniqueResults: EmployeeBankRecord[] = [];
+    const skippedDuplicates: Array<{ name: string; fileName?: string; matchedId: string; reason: string }> = [];
+    const checkPool: EmployeeBankRecord[] = [...db.employeeBank];
+
+    for (const candidateRec of results) {
+      const dup = findDuplicateEmployeeBankRecord(candidateRec, checkPool);
+      if (dup) {
+        skippedDuplicates.push({
+          name: candidateRec.name,
+          fileName: candidateRec.resumeFileName,
+          matchedId: dup.existing.id,
+          reason: dup.reason
+        });
+        continue;
+      }
+      uniqueResults.push(candidateRec);
+      checkPool.push(candidateRec);
+    }
+
+    await db.addEmployeeBankRecordsBulk(uniqueResults);
 
     db.logAudit({
       userId: req.user?.id || 'USR-CURRENT',
       userName: req.user?.name || 'HR Manager',
       role: req.user?.role || 'hr_manager',
       action: 'EMPLOYEE_BANK_BULK_RESUMES',
-      target: `${results.length} resumes`,
-      details: `Uploaded & AI-extracted ${results.length} employee resumes into Talent Bank.`
+      target: `${uniqueResults.length} resumes`,
+      details: `Uploaded & AI-extracted ${uniqueResults.length} employee resumes into Talent Bank (skipped ${skippedDuplicates.length} duplicates).`
     });
 
     res.status(201).json({
       success: true,
-      importedCount: results.length,
-      records: results
+      importedCount: uniqueResults.length,
+      skippedCount: skippedDuplicates.length,
+      skippedDuplicates,
+      records: uniqueResults
     });
   } catch (err: any) {
     console.error('[Employee Bank Bulk Upload Resumes] Error:', err);
@@ -482,21 +528,55 @@ router.post('/upload-multipage-resume', authenticate, bulkResumeUpload.array('re
     }
 
     const defaultRecordType = (req.body?.recordType as EmployeeBankRecord['recordType']) || 'External Database';
-    const pageTexts: string[] = [];
+    const pages: Array<{ buffer: Buffer; filename: string }> = [];
     let totalBytes = 0;
 
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       totalBytes += f.size;
-      const doc = await extractTextFromBuffer(fs.readFileSync(f.path), f.originalname);
-      if (doc?.text?.trim()) {
-        pageTexts.push(`--- Page ${i + 1} ---\n${doc.text.trim()}`);
-      }
+      pages.push({ buffer: fs.readFileSync(f.path), filename: f.originalname });
     }
 
-    const combinedText = pageTexts.join('\n\n');
     const primaryFile = files[0];
-    const { engine, extracted } = await parseResumeTextWithTrainedAI(combinedText, primaryFile.originalname);
+    const { engine, extracted } = await parseMultipleResumePagesWithTrainedAI(pages);
+
+    // Block duplicate multi-page resume before stitching/saving
+    const multiDup = findDuplicateEmployeeBankRecord(
+      {
+        name: extracted.name,
+        phone: extracted.phone,
+        email: extracted.email,
+        position: extracted.positionApplied,
+        previousCompany: extracted.employer
+      },
+      db.employeeBank
+    );
+    if (multiDup) {
+      for (const f of files) {
+        try { fs.unlinkSync(f.path); } catch { /* ignore */ }
+      }
+      return res.status(409).json({
+        error: `Duplicate resume skipped: "${extracted.name || primaryFile.originalname}" already exists in the Employee Data Bank (ID: ${multiDup.existing.id}, matched by ${multiDup.reason}).`,
+        duplicateId: multiDup.existing.id,
+        reason: multiDup.reason
+      });
+    }
+
+    // If multiple page photos were uploaded, stitch them into ONE single file so View / Download shows ALL pages
+    let finalResumeUrl = `/uploads/${primaryFile.filename}`;
+    let finalResumeSize = `${(totalBytes / (1024 * 1024)).toFixed(2)} MB`;
+    if (files.length > 1 && files.every(f => isImageFile(f.originalname))) {
+      try {
+        const mergedFilename = `eb-merged-${Date.now()}-${Math.floor(Math.random() * 10000)}.jpg`;
+        const mergedPath = path.join(path.dirname(primaryFile.path), mergedFilename);
+        await mergeImagePagesIntoSingleResume(files.map(f => f.path), mergedPath);
+        const mergedStats = fs.statSync(mergedPath);
+        finalResumeUrl = `/uploads/${mergedFilename}`;
+        finalResumeSize = `${(mergedStats.size / (1024 * 1024)).toFixed(2)} MB`;
+      } catch (mergeErr: any) {
+        console.warn('[Multi-Page Resume Merge] Failed to stitch pages, keeping first page:', mergeErr?.message);
+      }
+    }
 
     const now = new Date().toISOString();
     const year = new Date().getFullYear();
@@ -519,8 +599,8 @@ router.post('/upload-multipage-resume', authenticate, bulkResumeUpload.array('re
       skills: extracted.skills.length > 0 ? extracted.skills : [extracted.positionApplied || 'Clinical Care'],
       notes: extracted.notes,
       resumeFileName: `${files.length} pages (${primaryFile.originalname})`,
-      resumeUrl: `/uploads/${primaryFile.filename}`,
-      resumeFileSize: `${(totalBytes / (1024 * 1024)).toFixed(2)} MB`,
+      resumeUrl: finalResumeUrl,
+      resumeFileSize: finalResumeSize,
       contactCount: 0,
       createdAt: now,
       updatedAt: now

@@ -25,19 +25,19 @@ export function inferDepartmentFromRole(role: string): string {
   if (r.includes('physio') || r.includes('pilates') || r.includes('wellness') || r.includes('rehab')) {
     return 'Physiotherapy & Rehabilitation';
   }
-  if (r.includes('doctor') || r.includes('physician') || r.includes('clinical director') || r.includes('mbbs') || r.includes('md')) {
+  if (r.includes('doctor') || r.includes('physician') || r.includes('clinical director') || r.includes('mbbs') || /\bmd\b/.test(r)) {
     return 'Clinical Medicine & Pain Management';
   }
   if (r.includes('front desk') || r.includes('reception') || r.includes('coordinator') || r.includes('patient relations') || r.includes('reservation') || r.includes('guest service') || r.includes('hospitality') || r.includes('customer care') || r.includes('hostess')) {
     return 'Front Desk & Patient Relations';
   }
-  if (r.includes('account') || r.includes('finance') || r.includes('billing') || r.includes('ca ') || r.includes('tally')) {
+  if (r.includes('account') || r.includes('finance') || r.includes('billing') || /\bca\b/.test(r) || r.includes('tally')) {
     return 'Finance & Accounts';
   }
   if (r.includes('sales') || r.includes('business dev') || r.includes('marketing') || r.includes('tele caller') || r.includes('telecaller') || r.includes('client servicing')) {
     return 'Sales & Marketing';
   }
-  if (r.includes('developer') || r.includes('software') || r.includes('engineer') || r.includes('it ') || r.includes('.net') || r.includes('full stack') || r.includes('flutter') || r.includes('mern') || r.includes('react') || r.includes('node')) {
+  if (r.includes('developer') || r.includes('software') || r.includes('engineer') || /\bit\b/.test(r) || r.includes('.net') || r.includes('full stack') || r.includes('flutter') || r.includes('mern') || r.includes('react') || r.includes('node')) {
     return 'IT & Software';
   }
   return 'Clinic Operations & Administration';
@@ -47,7 +47,7 @@ function inferRoleFallback(textLower: string): string {
   if (textLower.includes('senior physiotherapist') || textLower.includes('senior physical therapist')) return 'Senior Treating Physiotherapist';
   if (textLower.includes('physiotherap') || textLower.includes('physical therap') || textLower.includes('bpth') || /\bbpt\b/.test(textLower) || /\bmpt\b/.test(textLower) || /\bdpt\b/.test(textLower)) return 'Treating Physiotherapist';
   if (textLower.includes('clinical director') || textLower.includes('medical director')) return 'Clinical Director';
-  if (textLower.includes('consulting doctor') || textLower.includes('mbbs') || textLower.includes('md ') || textLower.includes('pain physician')) return 'Consulting Doctor';
+  if (textLower.includes('consulting doctor') || textLower.includes('mbbs') || /\bmd\b/.test(textLower) || textLower.includes('pain physician')) return 'Consulting Doctor';
   if (textLower.includes('full stack') || textLower.includes('mern') || textLower.includes('flutter') || textLower.includes('.net') || textLower.includes('software developer') || textLower.includes('software engineer')) return 'Full Stack Developer';
   if (textLower.includes('front desk') || textLower.includes('receptionist') || textLower.includes('patient coordinator') || textLower.includes('reservation executive') || textLower.includes('customer care') || textLower.includes('hostess') || textLower.includes('guest service')) return 'Front Desk Executive';
   if (textLower.includes('accountant') || textLower.includes('tally') || textLower.includes('gst') || textLower.includes('b.m.s') || textLower.includes('chartered accountant')) return 'Accountant';
@@ -127,12 +127,214 @@ function normalizeNoticePeriod(rawNotice: string): string {
   return s;
 }
 
+function getMimeTypeForResume(filename: string): string | null {
+  const ext = (filename || '').toLowerCase().split('.').pop() || '';
+  if (ext === 'pdf') return 'application/pdf';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  return null;
+}
+
+function buildResumeSystemPrompt(currentMonthYear: string): string {
+  return `You are a highly trained HR Resume Extraction AI for My Pain Clinic Global (MPC), Mumbai.
+You have been trained on real-world Indian and international resume templates across healthcare, clinical, IT/software, operations, front office, finance, and sales/marketing domains.
+Today's date is ${currentMonthYear}.
+
+FORMATS YOU MUST HANDLE ACCURATELY:
+1. Indian Clinical / Physiotherapy Resumes:
+   - Headers often include degree suffixes like "Dr. Priya Patel, M.P.T." -> extract name as "Dr. Priya Patel" and qualification as "M.P.T.".
+   - Look for registrations: IAP / MIAP, OTPT, State Therapy Council, MMC, NMC, BLS/ACLS.
+   - Recognize modalities & techniques: Maitland, Mulligan, McKenzie, Cyriax, NDT, Dry Needling, Cupping Therapy, Kinesio Taping, IFT, TENS, US, SWD, ACL/TKA/THA rehab.
+   - Freshers with only a 6-month Compulsory Rotating Internship -> experienceYears = 0.5 (or 0 if student still studying).
+2. Indian Non-Clinical / Hybrid Resumes:
+   - Often list Notice Period, Current CTC, Expected CTC (e.g., "Notice Period: 1 Month" -> "30 days", "Current CTC: ₹3.6 LPA" -> 30000, "Expected CTC: ₹4.8 LPA" -> 40000; if "Negotiable", leave null).
+   - Often have a "PERSONAL DETAILS" / "PROFILE" block with "Date of Birth: DD/MM/YYYY" (convert to YYYY-MM-DD) and "Permanent Address".
+3. Accurate Work Experience Calculation (CRITICAL):
+   - Today's date is ${currentMonthYear}. Treat "Present", "Till Date", "TILL DATE", "Currently working", "Current" as ${currentMonthYear}.
+   - Calculate "experienceYears" strictly from PROFESSIONAL EXPERIENCE / WORK HISTORY date ranges (merge overlapping ranges so concurrent jobs or overlapping internships are NOT double-counted; divide total unique months by 12, rounded to 1 decimal) OR from an explicitly stated total work experience in the Summary/Profile.
+   - Recognize fractional durations written in months: e.g. "10 months" -> 0.8, "6 months" -> 0.5, "4 months" -> 0.3, "8 months" -> 0.7. Sum multiple short stints. Exclude short non-work classroom trainings if listed separately.
+   - NEVER count EDUCATION / COLLEGE / SCHOOL date ranges (e.g. "B.E. 2020 - 2023", "BSc.IT 2023 - 2026", "T.Y.B.Com 2019") as work experience!
+   - If a candidate is a fresher with only a 2-month internship, return 0.2. If no work history and no stated experience exist, return 0.
+4. Dual Contacts, Degrees & Name Normalization:
+   - Strip trailing credentials in commas or parentheses from name (e.g. "Dr. ARYAN SHETTY (PT)" -> "Dr. Aryan Shetty", "Rafat Zehra Naqvi (PT)" -> "Rafat Zehra Naqvi").
+   - When dual numbers exist ("Call: 9325603406" and "whatsapp: 8446426733"), always put the primary "Call:" mobile number in "phone".
+   - Recognize Indian degrees: BPTh, BPT, MPT, B.E., B.Sc, BSc.IT, B.M.S., B.Com Honors, T.Y.B.Com, M.Com, ECCED, HSC, SSC.
+   - Preserve exact emails verbatim and never invent missing emails, phones, or employers.
+   - Normalize spaced-out OCR names like "T H E O  B A I L E Y" -> "Theo Bailey".
+
+CATALOG ROLES:
+[Treating Physiotherapist, Senior Treating Physiotherapist, Consulting Doctor, Senior Consulting Doctor, Clinical Director, Floor Manager, Front Desk Executive, Sales Executive, Marketing Manager, Accountant, Wellness Therapist, Pilates Instructor, Full Stack Developer]
+
+DEPARTMENTS:
+[Physiotherapy & Rehabilitation, Clinical Medicine & Pain Management, Front Desk & Patient Relations, Finance & Accounts, Sales & Marketing, IT & Software, Clinic Operations & Administration]`;
+}
+
+const MONTH_INDEX_MAP: Record<string, number> = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11
+};
+
+function parseMonthToken(raw: string, isEnd: boolean): number | null {
+  const s = (raw || '').trim().toLowerCase().replace(/(\d+)(st|nd|rd|th)\b/g, '$1').replace(/[,]+/g, ' ').replace(/\s+/g, ' ');
+  if (!s) return null;
+
+  const now = new Date();
+  const nowMonth = now.getFullYear() * 12 + now.getMonth();
+  if (/^(present|current|currently working|till date|to date|now|ongoing)$/.test(s)) {
+    return nowMonth;
+  }
+
+  // DD/MM/YYYY or DD-MM-YYYY
+  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmy) {
+    const month = Number(dmy[2]) - 1;
+    const year = Number(dmy[3]);
+    if (year >= 1980 && year <= now.getFullYear() + 1 && month >= 0 && month <= 11) {
+      return year * 12 + month;
+    }
+  }
+
+  // MM/YYYY or MM-YYYY
+  const my = s.match(/^(\d{1,2})[\/\-](\d{4})$/);
+  if (my) {
+    const month = Number(my[1]) - 1;
+    const year = Number(my[2]);
+    if (year >= 1980 && year <= now.getFullYear() + 1 && month >= 0 && month <= 11) {
+      return year * 12 + month;
+    }
+  }
+
+  // Month YYYY (e.g. "Aug 2024", "May 2026", "10 Sept 2026")
+  const named = s.match(/(?:^|\s)([a-z]{3,9})\s+(\d{4})$/);
+  if (named && MONTH_INDEX_MAP[named[1]] !== undefined) {
+    const year = Number(named[2]);
+    if (year >= 1980 && year <= now.getFullYear() + 1) {
+      return year * 12 + MONTH_INDEX_MAP[named[1]];
+    }
+  }
+
+  // Year only (e.g. "2016")
+  const yrOnly = s.match(/^(\d{4})$/);
+  if (yrOnly) {
+    const year = Number(yrOnly[1]);
+    if (year >= 1980 && year <= now.getFullYear() + 1) {
+      return year * 12 + (isEnd && year === now.getFullYear() ? now.getMonth() : 0);
+    }
+  }
+
+  return null;
+}
+
+function computeExperienceYearsFromHistory(workHistory: any): number | null {
+  if (!Array.isArray(workHistory) || workHistory.length === 0) return null;
+
+  const intervals: Array<[number, number]> = [];
+  let undatedMonths = 0;
+
+  for (const job of workHistory) {
+    if (!job || typeof job !== 'object') continue;
+    const startVal = parseMonthToken(String(job.start || ''), false);
+    const endVal = parseMonthToken(String(job.end || ''), true);
+
+    if (startVal !== null && endVal !== null && endVal >= startVal) {
+      // Single-month/year same-month entry with explicit duration (e.g. "8 months" in 2017)
+      if (endVal === startVal) {
+        const durText = String(job.durationText || '');
+        const mo = durText.match(/(\d+(?:\.\d+)?)\s*months?/i);
+        const yr = durText.match(/(\d+(?:\.\d+)?)\s*(?:years?|yrs?)/i);
+        if (mo) intervals.push([startVal, startVal + Number(mo[1])]);
+        else if (yr) intervals.push([startVal, startVal + Math.round(Number(yr[1]) * 12)]);
+        else intervals.push([startVal, startVal + 1]);
+      } else {
+        intervals.push([startVal, endVal]);
+      }
+      continue;
+    }
+
+    const durText = String(job.durationText || '');
+    const yrMatch = durText.match(/(\d+(?:\.\d+)?)\s*(?:years?|yrs?)/i);
+    const moMatch = durText.match(/(\d+(?:\.\d+)?)\s*months?/i);
+    if (yrMatch) undatedMonths += Math.round(Number(yrMatch[1]) * 12);
+    else if (moMatch) undatedMonths += Number(moMatch[1]);
+    else if (/^\d{4}$/.test(String(job.end || '').trim()) && !job.start) {
+      // Single year like "2024" with no start -> assume 12 months
+      undatedMonths += 12;
+    }
+  }
+
+  if (intervals.length === 0 && undatedMonths === 0) return null;
+
+  // Merge overlapping intervals so concurrent roles/internships are never double-counted
+  intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: Array<[number, number]> = [];
+  for (const [s, e] of intervals) {
+    if (merged.length === 0 || s > merged[merged.length - 1][1]) {
+      merged.push([s, e]);
+    } else {
+      merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], e);
+    }
+  }
+
+  const intervalMonths = merged.reduce((sum, [s, e]) => sum + (e - s), 0);
+  const totalMonths = intervalMonths + undatedMonths;
+  if (totalMonths <= 0) return null;
+  return Math.round((totalMonths / 12) * 10) / 10;
+}
+
+function mapParsedJsonToProfile(parsed: any, fallback: ParsedResumeProfile): ParsedResumeProfile {
+  const pos = typeof parsed.positionApplied === 'string' && parsed.positionApplied.trim()
+    ? parsed.positionApplied.trim()
+    : fallback.positionApplied;
+  const dept = typeof parsed.department === 'string' && parsed.department.trim()
+    ? parsed.department.trim()
+    : inferDepartmentFromRole(pos);
+
+  const computedExp = computeExperienceYearsFromHistory(parsed.workHistory);
+  const llmExp = parsed.experienceYears !== null && parsed.experienceYears !== undefined && !isNaN(Number(parsed.experienceYears))
+    ? Number(parsed.experienceYears)
+    : fallback.experienceYears;
+
+  return {
+    name: normalizeNameSpacing(typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name : fallback.name),
+    email: typeof parsed.email === 'string' && parsed.email.trim() ? parsed.email.trim() : fallback.email,
+    phone: typeof parsed.phone === 'string' && parsed.phone.trim() ? parsed.phone.trim() : fallback.phone,
+    dob: normalizeDob(typeof parsed.dob === 'string' && parsed.dob.trim() ? parsed.dob : fallback.dob),
+    city: typeof parsed.city === 'string' ? parsed.city.trim() : '',
+    address: typeof parsed.address === 'string' ? parsed.address.trim() : '',
+    positionApplied: pos,
+    department: dept,
+    qualification: typeof parsed.qualification === 'string' ? parsed.qualification.trim() : '',
+    license: typeof parsed.license === 'string' ? parsed.license.trim() : '',
+    experienceYears: computedExp !== null ? computedExp : llmExp,
+    employer: typeof parsed.employer === 'string' ? parsed.employer.trim() : '',
+    skills: Array.isArray(parsed.skills) ? parsed.skills.map((s: any) => String(s).trim()).filter(Boolean) : [],
+    noticePeriod: normalizeNoticePeriod(typeof parsed.noticePeriod === 'string' ? parsed.noticePeriod : ''),
+    currentSalary: parsed.currentSalary !== null && parsed.currentSalary !== undefined && !isNaN(Number(parsed.currentSalary)) && Number(parsed.currentSalary) > 0
+      ? Number(parsed.currentSalary)
+      : '',
+    expectedSalary: parsed.expectedSalary !== null && parsed.expectedSalary !== undefined && !isNaN(Number(parsed.expectedSalary)) && Number(parsed.expectedSalary) > 0
+      ? Number(parsed.expectedSalary)
+      : '',
+    notes: typeof parsed.notes === 'string' ? parsed.notes.trim() : ''
+  };
+}
+
 /**
  * Web-trained multi-format AI resume parser supporting:
- * - Indian & International Healthcare/Clinical resumes (BPT, MPT, DPT, MBBS, MD, OTPT, MIAP, MMC, FIPM)
- * - Fresher / Compulsory Rotating Internship vs Experienced Clinician CVs
- * - Non-Clinical & Hybrid roles (Front Desk, Accountant, Sales, Marketing, Floor Manager)
- * - Indian CTC/LPA, DD/MM/YYYY DOB, Personal Details blocks, and Scanned/OCR noisy text
+ * - Native Gemini 2.5 Flash multimodal vision for PDFs and phone photos (with thinkingBudget: 0)
+ * - Automatic fallback to Tesseract OCR + Groq AI for text extraction
+ * - Indian & International Healthcare/Clinical, IT, Front Desk, Finance, and Sales resumes
  */
 export async function parseResumeWithTrainedAI(
   buffer: Buffer,
@@ -142,9 +344,237 @@ export async function parseResumeWithTrainedAI(
   engine: string;
   extracted: ParsedResumeProfile;
 }> {
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const geminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+  const mimeType = getMimeTypeForResume(filename);
+
+  // 1. Try Gemini 2.5 Flash native multimodal parsing directly on PDF / Image buffer
+  if (geminiKey && geminiKey.length > 10 && mimeType && buffer.length <= 18 * 1024 * 1024) {
+    try {
+      const currentMonthYear = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      const systemPrompt = buildResumeSystemPrompt(currentMonthYear);
+      const userPrompt = `Inspect this resume file (${filename}) carefully and return ONLY valid JSON matching the exact schema:
+{
+  "name": "",
+  "email": "",
+  "phone": "",
+  "dob": "YYYY-MM-DD or empty string",
+  "city": "",
+  "address": "",
+  "positionApplied": "",
+  "department": "",
+  "qualification": "",
+  "license": "",
+  "workHistory": [
+    { "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
+  ],
+  "experienceYears": number or null,
+  "employer": "",
+  "skills": [],
+  "noticePeriod": "",
+  "currentSalary": number or null,
+  "expectedSalary": number or null,
+  "notes": "2-sentence HR Short Profile Summary"
+}`;
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType,
+                    data: buffer.toString('base64')
+                  }
+                },
+                { text: userPrompt }
+              ]
+            }
+          ],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json'
+          }
+        })
+      });
+
+      if (resp.ok) {
+        const data: any = await resp.json();
+        const content = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (content) {
+          const parsed = JSON.parse(content);
+          const fallback: ParsedResumeProfile = {
+            name: filename.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim(),
+            email: '',
+            phone: '',
+            dob: '',
+            city: '',
+            address: '',
+            positionApplied: 'Treating Physiotherapist',
+            department: 'Physiotherapy & Rehabilitation',
+            qualification: '',
+            license: '',
+            experienceYears: '',
+            employer: '',
+            skills: [],
+            noticePeriod: '',
+            currentSalary: '',
+            expectedSalary: '',
+            notes: ''
+          };
+          const extracted = mapParsedJsonToProfile(parsed, fallback);
+          return {
+            rawText: extracted.notes || '',
+            engine: `Gemini Vision (${geminiModel})`,
+            extracted
+          };
+        }
+      } else {
+        const errBody = await resp.text().catch(() => '');
+        console.warn(`[Trained Resume Parser] Gemini returned HTTP ${resp.status}, falling back to Groq/OCR:`, errBody.slice(0, 220));
+      }
+    } catch (err: any) {
+      console.warn('[Trained Resume Parser] Gemini error, falling back to Groq/OCR:', err?.message);
+    }
+  }
+
+  // 2. Fallback: extract text (PDF / OCR) + Groq AI / regex
   const doc = await extractTextFromBuffer(buffer, filename);
   const rawText = (doc?.text || '').trim();
   return parseResumeTextWithTrainedAI(rawText, filename);
+}
+
+export async function parseMultipleResumePagesWithTrainedAI(
+  pages: Array<{ buffer: Buffer; filename: string }>
+): Promise<{
+  rawText: string;
+  engine: string;
+  extracted: ParsedResumeProfile;
+}> {
+  if (pages.length === 1) {
+    return parseResumeWithTrainedAI(pages[0].buffer, pages[0].filename);
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const geminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+  const totalBytes = pages.reduce((sum, p) => sum + p.buffer.length, 0);
+  const validParts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
+
+  for (const p of pages) {
+    const mimeType = getMimeTypeForResume(p.filename);
+    if (mimeType) {
+      validParts.push({
+        inlineData: {
+          mimeType,
+          data: p.buffer.toString('base64')
+        }
+      });
+    }
+  }
+
+  // Send all pages together in one single Gemini Vision request so Page 1 + Page 2 merge into 1 profile
+  if (geminiKey && geminiKey.length > 10 && validParts.length === pages.length && totalBytes <= 18 * 1024 * 1024) {
+    try {
+      const currentMonthYear = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      const systemPrompt = buildResumeSystemPrompt(currentMonthYear);
+      const userPrompt = `These ${pages.length} images/files are ALL pages of ONE single candidate's resume (in order). Combine the information across ALL pages into one complete profile and return ONLY valid JSON matching the exact schema:
+{
+  "name": "",
+  "email": "",
+  "phone": "",
+  "dob": "YYYY-MM-DD or empty string",
+  "city": "",
+  "address": "",
+  "positionApplied": "",
+  "department": "",
+  "qualification": "",
+  "license": "",
+  "workHistory": [
+    { "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
+  ],
+  "experienceYears": number or null,
+  "employer": "",
+  "skills": [],
+  "noticePeriod": "",
+  "currentSalary": number or null,
+  "expectedSalary": number or null,
+  "notes": "2-sentence HR Short Profile Summary"
+}`;
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [
+            {
+              role: 'user',
+              parts: [...validParts, { text: userPrompt }]
+            }
+          ],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json'
+          }
+        })
+      });
+
+      if (resp.ok) {
+        const data: any = await resp.json();
+        const content = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (content) {
+          const parsed = JSON.parse(content);
+          const fallback: ParsedResumeProfile = {
+            name: pages[0].filename.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim(),
+            email: '',
+            phone: '',
+            dob: '',
+            city: '',
+            address: '',
+            positionApplied: 'Treating Physiotherapist',
+            department: 'Physiotherapy & Rehabilitation',
+            qualification: '',
+            license: '',
+            experienceYears: '',
+            employer: '',
+            skills: [],
+            noticePeriod: '',
+            currentSalary: '',
+            expectedSalary: '',
+            notes: ''
+          };
+          const extracted = mapParsedJsonToProfile(parsed, fallback);
+          return {
+            rawText: extracted.notes || '',
+            engine: `Gemini Vision (${geminiModel}) · ${pages.length} pages`,
+            extracted
+          };
+        }
+      } else {
+        const errBody = await resp.text().catch(() => '');
+        console.warn(`[Trained Multi-Page Parser] Gemini returned HTTP ${resp.status}, falling back to OCR/Groq:`, errBody.slice(0, 220));
+      }
+    } catch (err: any) {
+      console.warn('[Trained Multi-Page Parser] Gemini error, falling back to OCR/Groq:', err?.message);
+    }
+  }
+
+  // Fallback: OCR each page + Groq
+  const pageTexts: string[] = [];
+  for (let i = 0; i < pages.length; i++) {
+    const doc = await extractTextFromBuffer(pages[i].buffer, pages[i].filename);
+    if (doc?.text?.trim()) {
+      pageTexts.push(`--- Page ${i + 1} ---\n${doc.text.trim()}`);
+    }
+  }
+  return parseResumeTextWithTrainedAI(pageTexts.join('\n\n'), pages[0].filename);
 }
 
 export async function parseResumeTextWithTrainedAI(
@@ -269,6 +699,9 @@ Output: {"name":"Shashi Kumari","email":"rajputsrajsi@gamil.com","phone":"932560
   "department": "",
   "qualification": "",
   "license": "",
+  "workHistory": [
+    { "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
+  ],
   "experienceYears": number or null,
   "employer": "",
   "skills": [],
@@ -305,38 +738,7 @@ ${rawText.slice(0, 12000)}
         const content = data?.choices?.[0]?.message?.content;
         if (content) {
           const parsed = JSON.parse(content);
-          const pos = typeof parsed.positionApplied === 'string' && parsed.positionApplied.trim()
-            ? parsed.positionApplied.trim()
-            : extracted.positionApplied;
-          const dept = typeof parsed.department === 'string' && parsed.department.trim()
-            ? parsed.department.trim()
-            : inferDepartmentFromRole(pos);
-
-          extracted = {
-            name: normalizeNameSpacing(typeof parsed.name === 'string' ? parsed.name : extracted.name),
-            email: typeof parsed.email === 'string' && parsed.email.trim() ? parsed.email.trim() : extracted.email,
-            phone: typeof parsed.phone === 'string' && parsed.phone.trim() ? parsed.phone.trim() : extracted.phone,
-            dob: normalizeDob(typeof parsed.dob === 'string' ? parsed.dob : extracted.dob),
-            city: typeof parsed.city === 'string' ? parsed.city.trim() : '',
-            address: typeof parsed.address === 'string' ? parsed.address.trim() : '',
-            positionApplied: pos,
-            department: dept,
-            qualification: typeof parsed.qualification === 'string' ? parsed.qualification.trim() : '',
-            license: typeof parsed.license === 'string' ? parsed.license.trim() : '',
-            experienceYears: parsed.experienceYears !== null && parsed.experienceYears !== undefined && !isNaN(Number(parsed.experienceYears))
-              ? Number(parsed.experienceYears)
-              : extracted.experienceYears,
-            employer: typeof parsed.employer === 'string' ? parsed.employer.trim() : '',
-            skills: Array.isArray(parsed.skills) ? parsed.skills.map((s: any) => String(s).trim()).filter(Boolean) : [],
-            noticePeriod: normalizeNoticePeriod(typeof parsed.noticePeriod === 'string' ? parsed.noticePeriod : ''),
-            currentSalary: parsed.currentSalary !== null && parsed.currentSalary !== undefined && !isNaN(Number(parsed.currentSalary)) && Number(parsed.currentSalary) > 0
-              ? Number(parsed.currentSalary)
-              : '',
-            expectedSalary: parsed.expectedSalary !== null && parsed.expectedSalary !== undefined && !isNaN(Number(parsed.expectedSalary)) && Number(parsed.expectedSalary) > 0
-              ? Number(parsed.expectedSalary)
-              : '',
-            notes: typeof parsed.notes === 'string' ? parsed.notes.trim() : ''
-          };
+          extracted = mapParsedJsonToProfile(parsed, extracted);
           engineUsed = `Groq AI (${groqModel})`;
         }
       }
