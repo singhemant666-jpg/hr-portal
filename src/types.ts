@@ -189,6 +189,7 @@ export interface InterviewSession {
     Professionalism?: number | string;
     Problem?: number | string;
     Fit?: number | string;
+    Personality?: number | string;
     Overall?: number | string;
   };
   strengths?: string;

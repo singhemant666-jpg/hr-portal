@@ -51,7 +51,8 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
 
   // Form State
   const [name, setName] = useState('');
-  const [role, setRole] = useState<MPCRole | string>('Treating Physiotherapist');
+  const [role, setRole] = useState<MPCRole | string>('Physiotherapist');
+  const [designation, setDesignation] = useState<string>('Junior Treating Physiotherapist Doctor');
   const [customPosition, setCustomPosition] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -68,7 +69,6 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
   const [earliestJoining, setEarliestJoining] = useState('');
 
   const [currentSalary, setCurrentSalary] = useState<number | string>('');
-  const [expectedSalary, setExpectedSalary] = useState<number | string>('');
   const [notes, setNotes] = useState('');
 
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
@@ -92,7 +92,52 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
 
   // Dynamic role configuration
   const effectiveRole = role === 'Other' ? (customPosition.trim() || 'Other') : role;
-  const roleConfig = useMemo(() => getRoleFormConfig(effectiveRole), [effectiveRole]);
+  const isPhysioRole = /physio/i.test(effectiveRole);
+  const roleConfig = useMemo(() => getRoleFormConfig(isPhysioRole ? 'Treating Physiotherapist' : effectiveRole), [effectiveRole, isPhysioRole]);
+
+  // Experience-based designation options for Physiotherapist
+  const numericExperience = experience === '' || experience === null || experience === undefined ? 0 : Math.max(0, Number(experience) || 0);
+  const designationOptions = useMemo(() => {
+    if (numericExperience >= 5) {
+      return [
+        'Junior Treating Physiotherapist Doctor',
+        'Senior Treating Physiotherapist Doctor',
+        'Consulting Doctor'
+      ];
+    }
+    if (numericExperience >= 3) {
+      return [
+        'Junior Treating Physiotherapist Doctor',
+        'Senior Treating Physiotherapist Doctor'
+      ];
+    }
+    return ['Junior Treating Physiotherapist Doctor'];
+  }, [numericExperience]);
+
+  useEffect(() => {
+    if (!designationOptions.includes(designation)) {
+      setDesignation(designationOptions[designationOptions.length - 1]);
+    }
+  }, [designationOptions, designation]);
+
+  // Filtered Standard Clinic Roles: hide Senior/Consulting Doctor & replace Treating Physiotherapist with "Physiotherapist"
+  const filteredClinicRoles = useMemo(() => {
+    const blocked = new Set([
+      'Treating Physiotherapist',
+      'Senior Treating Physiotherapist',
+      'Consulting Doctor',
+      'Senior Consulting Doctor'
+    ]);
+    return ['Physiotherapist', ...mpcRoles.filter(r => !blocked.has(r))];
+  }, []);
+
+  const filteredActiveVacancies = useMemo(() => {
+    if (!vacancies) return [];
+    return vacancies.filter(v =>
+      v.status === 'Active' &&
+      !/senior\s+treating|consulting\s+doctor|senior\s+consulting/i.test(v.title)
+    );
+  }, [vacancies]);
 
   const toggleSkill = (skill: string) => {
     setSelectedSkills(prev => 
@@ -159,10 +204,6 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
           setCurrentSalary(ex.currentSalary);
           filledCount++;
         }
-        if (ex.expectedSalary !== '' && ex.expectedSalary !== null && ex.expectedSalary !== undefined) {
-          setExpectedSalary(ex.expectedSalary);
-          filledCount++;
-        }
         if (ex.notes) { setNotes(ex.notes); filledCount++; }
         if (Array.isArray(ex.skills) && ex.skills.length > 0) {
           setSelectedSkills(prev => Array.from(new Set([...prev, ...ex.skills])));
@@ -170,19 +211,24 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
         }
         if (ex.positionApplied) {
           const posLower = ex.positionApplied.toLowerCase();
-          const activeVac = vacancies?.find(v =>
-            v.status === 'Active' && (v.title.toLowerCase() === posLower || v.title.toLowerCase().includes(posLower) || posLower.includes(v.title.toLowerCase()))
-          );
-          const catalogRole = mpcRoles.find(r => r.toLowerCase() === posLower || r.toLowerCase().includes(posLower));
-          if (activeVac) {
-            setRole(activeVac.title);
-            setCustomPosition('');
-          } else if (catalogRole) {
-            setRole(catalogRole);
+          if (/physio|consulting\s*doctor/i.test(posLower)) {
+            setRole('Physiotherapist');
             setCustomPosition('');
           } else {
-            setRole('Other');
-            setCustomPosition(ex.positionApplied);
+            const activeVac = filteredActiveVacancies.find(v =>
+              v.title.toLowerCase() === posLower || v.title.toLowerCase().includes(posLower) || posLower.includes(v.title.toLowerCase())
+            );
+            const catalogRole = filteredClinicRoles.find(r => r.toLowerCase() === posLower || r.toLowerCase().includes(posLower));
+            if (activeVac) {
+              setRole(activeVac.title);
+              setCustomPosition('');
+            } else if (catalogRole) {
+              setRole(catalogRole);
+              setCustomPosition('');
+            } else {
+              setRole('Other');
+              setCustomPosition(ex.positionApplied);
+            }
           }
           filledCount++;
         }
@@ -238,12 +284,9 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
       setErrorMsg('Please state your highest qualification (e.g. BPT, MPT, MBBS).');
       return;
     }
-    if (!expectedSalary) {
-      setErrorMsg('Please indicate your expected monthly salary.');
-      return;
-    }
 
-    const finalRole = role === 'Other' ? (customPosition.trim() || 'Other') : role;
+    const baseRole = role === 'Other' ? (customPosition.trim() || 'Other') : role;
+    const finalRole = isPhysioRole ? designation : baseRole;
     if (role === 'Other' && !customPosition.trim()) {
       setErrorMsg('Please specify the position / designation you are applying for.');
       return;
@@ -287,7 +330,7 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
         jobId: assignedJobId,
         experienceYears: Number(experience) || 0,
         currentSalary: currentSalary || undefined,
-        expectedSalary,
+        expectedSalary: '',
         noticePeriodDays: noticePeriod,
         earliestJoining: earliestJoining || new Date().toISOString().slice(0, 10),
         education: qualification.trim(),
@@ -430,7 +473,6 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
                 setPhone('');
                 setEmail('');
                 setQualification('');
-                setExpectedSalary('');
                 setPhotoDataUrl(null);
                 setResumeFile(null);
                 setResumeFileName(null);
@@ -748,16 +790,16 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
                   className="form-select"
                   style={{ height: '42px', fontSize: '14px' }}
                 >
-                  {/* Vacancies from database first (Active only) */}
-                  {vacancies && vacancies.filter(v => v.status === 'Active').length > 0 && (
+                  {/* Vacancies from database first (Active only, excluding Senior/Consulting Doctor) */}
+                  {filteredActiveVacancies.length > 0 && (
                     <optgroup label="Active Clinic Openings">
-                      {vacancies.filter(v => v.status === 'Active').map(v => (
+                      {filteredActiveVacancies.map(v => (
                         <option key={v.id} value={v.title}>{v.title} ({v.department})</option>
                       ))}
                     </optgroup>
                   )}
                   <optgroup label="Standard Clinic Roles">
-                    {mpcRoles.map(r => (
+                    {filteredClinicRoles.map(r => (
                       <option key={r} value={r}>{r}</option>
                     ))}
                   </optgroup>
@@ -919,6 +961,33 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
                 />
               </div>
 
+              {/* Experience-Based Designation Dropdown (Physiotherapist only) */}
+              {isPhysioRole && (
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '6px' }}>
+                    Physiotherapist Designation *
+                  </label>
+                  <select
+                    required
+                    value={designation}
+                    onChange={(e) => setDesignation(e.target.value)}
+                    className="form-select"
+                    style={{ height: '42px', fontSize: '14px' }}
+                  >
+                    {designationOptions.map(opt => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                  <div style={{ fontSize: '11px', color: 'var(--cds-ink-muted)', marginTop: '4px' }}>
+                    {numericExperience >= 5
+                      ? '5+ yrs experience: all 3 designations available.'
+                      : numericExperience >= 3
+                        ? '3–5 yrs experience: Junior & Senior designations available.'
+                        : '0–3 yrs experience: Junior Treating Physiotherapist Doctor.'}
+                  </div>
+                </div>
+              )}
+
               {/* Dynamic Employer Label */}
               <div>
                 <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '6px' }}>
@@ -950,12 +1019,12 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
             </div>
           </div>
 
-          {/* SECTION 4: Availability & Compensation */}
+          {/* SECTION 4: Availability & Current Salary */}
           <div style={{ borderTop: '1px solid var(--cds-hairline)', paddingTop: '20px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '14px' }}>
               <Calendar size={16} color="var(--cds-primary)" />
               <h3 style={{ fontSize: '16px', fontWeight: 600, color: 'var(--cds-ink)', margin: 0 }}>
-                4. Availability & Expected Salary
+                4. Availability & Current Salary
               </h3>
             </div>
 
@@ -986,22 +1055,6 @@ export const CandidateSelfRegistrationPage: React.FC<CandidateSelfRegistrationPa
                   type="date"
                   value={earliestJoining}
                   onChange={(e) => setEarliestJoining(e.target.value)}
-                  className="form-input"
-                  style={{ height: '42px', fontSize: '14px' }}
-                />
-              </div>
-
-              <div>
-                <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '6px' }}>
-                  Expected Monthly Salary (₹) *
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  required
-                  value={expectedSalary}
-                  onChange={(e) => setExpectedSalary(e.target.value)}
-                  placeholder={roleConfig.expectedSalaryPlaceholder}
                   className="form-input"
                   style={{ height: '42px', fontSize: '14px' }}
                 />

@@ -32,7 +32,6 @@ export const SalaryNegotiationView: React.FC<SalaryNegotiationViewProps> = ({
 
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [currentSalary, setCurrentSalary] = useState<number | string>(selectedCandidate?.currentSalary || '');
-  const [expectedSalary, setExpectedSalary] = useState<number | string>(selectedCandidate?.expectedSalary || '');
   const [proposedSalary, setProposedSalary] = useState<number | string>(selectedCandidate?.salaryRecord?.proposedSalary || '');
   const [agreedSalary, setAgreedSalary] = useState<number | string>(selectedCandidate?.agreedSalary || '');
   const [offerStatus, setOfferStatus] = useState<SalaryRecord['offerStatus']>(selectedCandidate?.salaryRecord?.offerStatus || 'Negotiation in Progress');
@@ -45,7 +44,6 @@ export const SalaryNegotiationView: React.FC<SalaryNegotiationViewProps> = ({
   useEffect(() => {
     if (selectedCandidate) {
       setCurrentSalary(selectedCandidate.currentSalary || '');
-      setExpectedSalary(selectedCandidate.expectedSalary || '');
       setProposedSalary(selectedCandidate.salaryRecord?.proposedSalary || '');
       setAgreedSalary(selectedCandidate.agreedSalary || selectedCandidate.salaryRecord?.agreedSalary || '');
       setOfferStatus(selectedCandidate.salaryRecord?.offerStatus || 'Negotiation in Progress');
@@ -64,7 +62,7 @@ export const SalaryNegotiationView: React.FC<SalaryNegotiationViewProps> = ({
     const record: SalaryRecord = {
       date,
       currentSalary,
-      expectedSalary,
+      expectedSalary: '',
       proposedSalary,
       agreedSalary,
       offerStatus,
@@ -182,7 +180,7 @@ export const SalaryNegotiationView: React.FC<SalaryNegotiationViewProps> = ({
             />
           </div>
 
-          <div>
+          <div style={{ gridColumn: '1 / -1' }}>
             <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '6px' }}>
               Current Monthly Salary (₹)
             </label>
@@ -192,20 +190,6 @@ export const SalaryNegotiationView: React.FC<SalaryNegotiationViewProps> = ({
               value={currentSalary}
               onChange={(e) => setCurrentSalary(e.target.value)}
               placeholder="e.g. 38000"
-              className="form-input"
-            />
-          </div>
-
-          <div>
-            <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--cds-ink)', display: 'block', marginBottom: '6px' }}>
-              Expected Monthly Salary (₹)
-            </label>
-            <input
-              type="number"
-              min="0"
-              value={expectedSalary}
-              onChange={(e) => setExpectedSalary(e.target.value)}
-              placeholder="e.g. 45000"
               className="form-input"
             />
           </div>

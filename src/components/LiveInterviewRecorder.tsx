@@ -113,6 +113,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
   const [rateProf, setRateProf] = useState<number>(Number(interviewSession?.ratings?.Professionalism || 0));
   const [rateProblem, setRateProblem] = useState<number>(Number(interviewSession?.ratings?.Problem || 0));
   const [rateFit, setRateFit] = useState<number>(Number(interviewSession?.ratings?.Fit || 0));
+  const [ratePersonality, setRatePersonality] = useState<number>(Number(interviewSession?.ratings?.Personality || 0));
   const [rateOverall, setRateOverall] = useState<number>(Number(interviewSession?.ratings?.Overall || 0));
 
   const [strengths, setStrengths] = useState(interviewSession?.strengths || '');
@@ -183,6 +184,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
           Professionalism: rateProf,
           Problem: rateProblem,
           Fit: rateFit,
+          Personality: ratePersonality,
           Overall: rateOverall
         },
         role: candidate.positionApplied,
@@ -322,7 +324,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
   };
 
   const calculateInterviewTotal = () => {
-    const ratings = [rateComm, rateKnowledge, rateProf, rateProblem, rateFit, rateOverall];
+    const ratings = [rateComm, rateKnowledge, rateProf, rateProblem, rateFit, ratePersonality, rateOverall];
     if (ratings.every(r => !r || r === 0)) return 0;
 
     if (vacancy?.weights) {
@@ -339,7 +341,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
         (rateProblem / 5) * wProb +
         (rateComm / 5) * wComm +
         (rateFit / 5) * wCult +
-        (((rateProf + rateOverall) / 2) / 5) * wRest;
+        (((rateProf + ratePersonality + rateOverall) / 3) / 5) * wRest;
 
       const totalWeight = wTech + wProb + wComm + wCult + wRest;
       return Math.round((weightedSum / totalWeight) * 100 * 10) / 10;
@@ -361,6 +363,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
       { competency: 'Professionalism', rating: rateProf as any, evidenceObserved: 'Rating: ' + rateProf + '/5', interviewerId: interviewer },
       { competency: 'Problem Solving', rating: rateProblem as any, evidenceObserved: 'Rating: ' + rateProblem + '/5', interviewerId: interviewer },
       { competency: 'Culture / Team Fit', rating: rateFit as any, evidenceObserved: 'Rating: ' + rateFit + '/5', interviewerId: interviewer },
+      { competency: 'Presentability & Personality', rating: ratePersonality as any, evidenceObserved: 'Rating: ' + ratePersonality + '/5', interviewerId: interviewer },
       { competency: 'Overall Rating', rating: rateOverall as any, evidenceObserved: 'Rating: ' + rateOverall + '/5', interviewerId: interviewer }
     ];
 
@@ -376,6 +379,7 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
         Professionalism: rateProf,
         Problem: rateProblem,
         Fit: rateFit,
+        Personality: ratePersonality,
         Overall: rateOverall
       },
       strengths,
@@ -985,8 +989,19 @@ export const LiveInterviewRecorder: React.FC<LiveInterviewRecorderProps> = ({
                 {renderRatingPills(rateFit, setRateFit)}
               </div>
 
+              {/* Presentability & Personality */}
+              <div style={{ backgroundColor: 'var(--colors-canvas-soft)', padding: '16px', borderRadius: '16px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--colors-ink)', marginBottom: '4px' }}>
+                  Presentability & Personality
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--colors-text-muted)', marginBottom: '12px' }}>
+                  Grooming, confidence, posture & poise
+                </div>
+                {renderRatingPills(ratePersonality, setRatePersonality)}
+              </div>
+
               {/* Overall Rating */}
-              <div style={{ backgroundColor: '#EDF5FF', border: '1px solid #D0E2FF', padding: '16px', borderRadius: '16px' }}>
+              <div style={{ backgroundColor: '#EDF5FF', border: '1px solid #D0E2FF', padding: '16px', borderRadius: '16px', gridColumn: '1 / -1' }}>
                 <div style={{ fontSize: '13px', fontWeight: 650, color: '#0043CE', marginBottom: '4px' }}>
                   Overall Interview Rating
                 </div>
