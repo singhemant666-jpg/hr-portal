@@ -239,8 +239,12 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
       return true;
     });
 
-    // Sort (if AI match is active, prioritize AI ranked items first)
-    return [...out].sort((a, b) => {
+    // If AI match is active, ONLY show matched candidates sorted by AI rank
+    const visibleOut = aiMatchResult
+      ? out.filter(r => Boolean(aiMatchResult.matchesMap[r.id]))
+      : out;
+
+    return [...visibleOut].sort((a, b) => {
       if (aiMatchResult) {
         const ra = aiMatchResult.matchesMap[a.id]?.rank ?? 99999;
         const rb = aiMatchResult.matchesMap[b.id]?.rank ?? 99999;

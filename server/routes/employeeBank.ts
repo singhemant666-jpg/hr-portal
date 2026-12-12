@@ -649,13 +649,76 @@ router.post('/ai-match', authenticate, async (req: AuthRequest, res) => {
       });
     }
 
-    // Pre-score & narrow down to top 35 candidates so 2,000+ records scale smoothly to LLM context
-    const posLower = String(targetPosition || '').toLowerCase();
+    // Strictly filter by target role family so unrelated departments (e.g. Front Desk, Sales, IT) NEVER appear for clinical roles
+    const posLower = String(targetPosition || '').trim().toLowerCase();
     const queryTerms = String(query || '').toLowerCase().split(/[\s,]+/).filter(t => t.length > 2);
 
-    const preScored = pool.map(r => {
+    const matchesTargetRoleFamily = (r: EmployeeBankRecord): boolean => {
+      if (!posLower || posLower === 'all' || posLower === 'any suitable open role') return true;
+      const roleStr = `${r.position || ''} ${r.department || ''}`.toLowerCase();
+
+      if (/consulting\s*doctor|clinical\s*director|medical\s*director|physician|mbbs|\bmd\b|physio|physical\s*therap|rehab/.test(posLower)) {
+        return /physio|physical\s*therap|doctor|physician|clinical\s*director|medical\s*director|rehab|clinical\s*medicine/.test(roleStr);
+      }
+      if (/pilates|wellness/.test(posLower)) {
+        return /pilates|wellness|physio|rehab/.test(roleStr);
+      }
+      if (/front\s*desk|reception|patient\s*relations|coordinator|reservation|hospitality|customer\s*care/.test(posLower)) {
+        return /front\s*desk|reception|patient\s*relations|coordinator|reservation|hospitality|customer\s*care|hostess|guest/.test(roleStr);
+      }
+      if (/sales|business\s*dev|tele\s*caller|telecaller/.test(posLower)) {
+        return /sales|business\s*dev|tele\s*caller|telecaller|client\s*servicing|marketing/.test(roleStr);
+      }
+      if (/marketing/.test(posLower)) {
+        return /marketing|sales|business\s*dev|digital|brand|social/.test(roleStr);
+      }
+      if (/account|finance|billing|tally/.test(posLower)) {
+        return /account|finance|billing|tally|gst|audit/.test(roleStr);
+      }
+      if (/developer|software|engineer|\bit\b|\.net|full\s*stack|flutter|react|node/.test(posLower)) {
+        return /developer|software|engineer|\bit\b|\.net|full\s*stack|flutter|react|node|tech|support/.test(roleStr);
+      }
+      if (/floor\s*manager|clinic\s*manager|operations\s*manager|manager/.test(posLower)) {
+        return /manager|operations|admin|incharge|head|lead/.test(roleStr);
+      }
+
+      // Generic fallback: require role/department keyword overlap
+      const tokens = posLower.split(/\s+/).filter(t => t.length > 2);
+      return tokens.length === 0 || tokens.some(t => roleStr.includes(t));
+    };
+
+    // Extract explicit minimum experience from HR requirements query (e.g. "3+ yrs", "5 years", "min 4 yr")
+    const expReqMatch = String(query || '').match(/(?:min(?:imum)?\s*)?(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)/i);
+    const minExpFromQuery = expReqMatch ? Number(expReqMatch[1]) : 0;
+
+    // Enforce seniority experience thresholds aligned with the portal's designation rules
+    let minExpForRole = 0;
+    if (/consulting\s*doctor|senior\s*consulting|clinical\s*director/.test(posLower)) {
+      minExpForRole = 5;
+    } else if (/senior\s*treating|senior\s*physio/.test(posLower)) {
+      minExpForRole = 3;
+    }
+    const effectiveMinExp = Math.max(minExpFromQuery, minExpForRole);
+
+    const roleMatchedPool = pool.filter(r => {
+      if (!matchesTargetRoleFamily(r)) return false;
+      if (effectiveMinExp > 0 && (Number(r.yearsOfExperience) || 0) < effectiveMinExp) return false;
+      return true;
+    });
+
+    if (roleMatchedPool.length === 0) {
+      return res.json({
+        success: true,
+        engine: 'MPC Strict Filtration Engine',
+        summary: `No candidates matched "${targetPosition}"${effectiveMinExp > 0 ? ` with ${effectiveMinExp}+ yrs experience` : ''}. Unrelated roles and under-experienced profiles were filtered out.`,
+        matches: []
+      });
+    }
+
+    const preScored = roleMatchedPool.map(r => {
       let score = (r.performanceRating || 3) * 10 + Math.min((r.yearsOfExperience || 0) * 4, 24);
       if (posLower && posLower !== 'all' && r.position.toLowerCase().includes(posLower)) score += 25;
+      if (/consulting\s*doctor|senior/.test(posLower) && (r.yearsOfExperience || 0) >= 5) score += 20;
       if (r.rehireEligible === 'Recommended') score += 10;
       else if (r.rehireEligible === 'Do Not Rehire') score -= 40;
       const hay = `${r.name} ${r.position} ${r.department} ${(r.skills || []).join(' ')} ${r.notes || ''} ${r.previousCompany || ''}`.toLowerCase();
@@ -690,7 +753,11 @@ router.post('/ai-match', authenticate, async (req: AuthRequest, res) => {
 Target Position: ${targetPosition || 'Any suitable open role'}
 HR Requirements: ${query || 'Best qualified, experienced, and rehire-ready profiles'}
 
-Shortlisted Candidate Pool (${compactProfiles.length} from ${pool.length} total):
+STRICT RULE:
+- ONLY include candidates from the list below who are genuinely qualified for "${targetPosition}".
+- Never pad the list with unrelated departments (e.g. do NOT recommend Front Desk, Sales, Accountant, or IT candidates for a clinical/doctor/physiotherapist role).
+
+Shortlisted Relevant Candidate Pool (${compactProfiles.length} matching from ${pool.length} total):
 ${JSON.stringify(compactProfiles, null, 2)}
 
 Return ONLY valid JSON:
@@ -705,7 +772,7 @@ Return ONLY valid JSON:
     }
   ]
 }
-Sort matches by fitScore descending and include the top 20 candidates.`;
+Sort matches by fitScore descending.`;
 
         const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
