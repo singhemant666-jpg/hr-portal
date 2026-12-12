@@ -28,52 +28,111 @@ export function inferDepartmentFromRole(role: string): string {
   if (r.includes('doctor') || r.includes('physician') || r.includes('clinical director') || r.includes('mbbs') || r.includes('md')) {
     return 'Clinical Medicine & Pain Management';
   }
-  if (r.includes('front desk') || r.includes('reception') || r.includes('coordinator') || r.includes('patient relations')) {
+  if (r.includes('front desk') || r.includes('reception') || r.includes('coordinator') || r.includes('patient relations') || r.includes('reservation') || r.includes('guest service') || r.includes('hospitality') || r.includes('customer care') || r.includes('hostess')) {
     return 'Front Desk & Patient Relations';
   }
   if (r.includes('account') || r.includes('finance') || r.includes('billing') || r.includes('ca ') || r.includes('tally')) {
     return 'Finance & Accounts';
   }
-  if (r.includes('sales') || r.includes('business dev') || r.includes('marketing')) {
+  if (r.includes('sales') || r.includes('business dev') || r.includes('marketing') || r.includes('tele caller') || r.includes('telecaller') || r.includes('client servicing')) {
     return 'Sales & Marketing';
+  }
+  if (r.includes('developer') || r.includes('software') || r.includes('engineer') || r.includes('it ') || r.includes('.net') || r.includes('full stack') || r.includes('flutter') || r.includes('mern') || r.includes('react') || r.includes('node')) {
+    return 'IT & Software';
   }
   return 'Clinic Operations & Administration';
 }
 
 function inferRoleFallback(textLower: string): string {
   if (textLower.includes('senior physiotherapist') || textLower.includes('senior physical therapist')) return 'Senior Treating Physiotherapist';
-  if (textLower.includes('physiotherap') || textLower.includes('physical therap') || textLower.includes('bpt') || textLower.includes('mpt') || textLower.includes('dpt')) return 'Treating Physiotherapist';
+  if (textLower.includes('physiotherap') || textLower.includes('physical therap') || textLower.includes('bpth') || /\bbpt\b/.test(textLower) || /\bmpt\b/.test(textLower) || /\bdpt\b/.test(textLower)) return 'Treating Physiotherapist';
   if (textLower.includes('clinical director') || textLower.includes('medical director')) return 'Clinical Director';
   if (textLower.includes('consulting doctor') || textLower.includes('mbbs') || textLower.includes('md ') || textLower.includes('pain physician')) return 'Consulting Doctor';
-  if (textLower.includes('accountant') || textLower.includes('tally') || textLower.includes('gst') || textLower.includes('b.com') || textLower.includes('chartered accountant')) return 'Accountant';
-  if (textLower.includes('front desk') || textLower.includes('receptionist') || textLower.includes('patient coordinator')) return 'Front Desk Executive';
+  if (textLower.includes('full stack') || textLower.includes('mern') || textLower.includes('flutter') || textLower.includes('.net') || textLower.includes('software developer') || textLower.includes('software engineer')) return 'Full Stack Developer';
+  if (textLower.includes('front desk') || textLower.includes('receptionist') || textLower.includes('patient coordinator') || textLower.includes('reservation executive') || textLower.includes('customer care') || textLower.includes('hostess') || textLower.includes('guest service')) return 'Front Desk Executive';
+  if (textLower.includes('accountant') || textLower.includes('tally') || textLower.includes('gst') || textLower.includes('b.m.s') || textLower.includes('chartered accountant')) return 'Accountant';
   if (textLower.includes('marketing')) return 'Marketing Manager';
-  if (textLower.includes('sales') || textLower.includes('business development')) return 'Sales Executive';
+  if (textLower.includes('sales') || textLower.includes('business development') || textLower.includes('tele caller') || textLower.includes('telecaller')) return 'Sales Executive';
   if (textLower.includes('floor manager') || textLower.includes('clinic manager') || textLower.includes('operations manager')) return 'Floor Manager';
   if (textLower.includes('pilates')) return 'Pilates Instructor';
   if (textLower.includes('wellness')) return 'Wellness Therapist';
+  if (textLower.includes('b.com') || textLower.includes('m.com')) return 'Accountant';
   return 'Treating Physiotherapist';
 }
 
 function normalizeNameSpacing(rawName: string): string {
-  const trimmed = (rawName || '').trim();
+  let trimmed = (rawName || '').trim();
   // Collapse spaced-out OCR headers like "T H E O   B A I L E Y"
   if (/^(?:[A-Za-z]\s+){3,}[A-Za-z]/.test(trimmed)) {
-    return trimmed
+    trimmed = trimmed
       .split(/\s{2,}/)
       .map(word => word.replace(/\s+/g, ''))
       .join(' ')
       .replace(/\b\w+/g, w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
   }
+  // Convert ALL-CAPS names (e.g. "DR. ARYAN SHETTY (PT)" or "SHASHI KUMARI") to Title Case
+  if (trimmed === trimmed.toUpperCase() && /[A-Z]{3,}/.test(trimmed)) {
+    trimmed = trimmed.toLowerCase().replace(/\b\w+/g, w => w.charAt(0).toUpperCase() + w.slice(1));
+  }
+  // Strip trailing degree/credential suffixes in commas or parentheses (e.g. "Dr. Aryan Shetty (PT)", "Dr. Priya Patel, M.P.T.")
+  trimmed = trimmed
+    .replace(/\s*\((?:PT|BPT|MPT|BPTh|DPT|MBBS|MD|MS|Physio|Physiotherapist)\)\s*$/i, '')
+    .replace(/,\s*(?:B\.?P\.?T\.?(?:h)?|M\.?P\.?T\.?|D\.?P\.?T\.?|M\.?B\.?B\.?S\.?|M\.?D\.?|M\.?S\.?|B\.?Com|M\.?Com|B\.?M\.?S\.?|BBA|MBA).*$/i, '')
+    .trim();
   return trimmed;
 }
 
+function extractBestPhone(rawText: string): string {
+  // Prefer explicit Call / Mobile / Phone labels over WhatsApp when dual numbers exist
+  const labeled = rawText.match(/(?:call|mobile|mob|phone|tel|contact)\s*[:\-]+\s*(\+?\d[\d\s\-]{8,14}\d)/i);
+  if (labeled && labeled[1].replace(/\D/g, '').length >= 10) {
+    return labeled[1].trim();
+  }
+  const phoneMatch = rawText.match(/(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)?\d{3,5}[\s-]?\d{4,5}/);
+  return phoneMatch && phoneMatch[0].replace(/\D/g, '').length >= 8 ? phoneMatch[0].trim() : '';
+}
+
+function extractExperienceFallback(rawText: string): number | '' {
+  const yrMatch = rawText.match(/(\d+(?:\.\d+)?)\+?\s*(?:years?|yrs?)\s*(?:of)?\s*(?:clinical|work|professional|relevant|post-qualification)?\s*(?:experience)?/i);
+  if (yrMatch) return Number(yrMatch[1]);
+  const moMatch = rawText.match(/(?:period of|experience[:\s\-]+|for\s+)?(\d{1,2})\s*months?\s*(?:of)?\s*(?:work|clinical|internship|relevant)?\s*(?:experience)?/i);
+  if (moMatch) {
+    const months = Number(moMatch[1]);
+    if (months > 0 && months <= 60) {
+      return Math.round((months / 12) * 10) / 10;
+    }
+  }
+  return '';
+}
+
+function normalizeDob(rawDob: string): string {
+  const s = (rawDob || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmy) {
+    const day = dmy[1].padStart(2, '0');
+    const month = dmy[2].padStart(2, '0');
+    const year = dmy[3];
+    return `${year}-${month}-${day}`;
+  }
+  return '';
+}
+
+function normalizeNoticePeriod(rawNotice: string): string {
+  const s = (rawNotice || '').trim();
+  if (!s) return '';
+  if (/immediate/i.test(s)) return 'Immediate';
+  const months = s.match(/(\d+)\s*months?/i);
+  if (months) return `${Number(months[1]) * 30} days`;
+  return s;
+}
+
 /**
- * Trained multi-format AI resume parser supporting:
- * - Clinical (Physiotherapist, Doctor, Director, Wellness, Pilates)
- * - Non-Clinical (Front Desk, Accountant, Sales, Marketing, Floor Manager)
- * - Fresher/Student vs Experienced Chronological CVs
- * - Scanned/OCR noisy text & international/Indian formats
+ * Web-trained multi-format AI resume parser supporting:
+ * - Indian & International Healthcare/Clinical resumes (BPT, MPT, DPT, MBBS, MD, OTPT, MIAP, MMC, FIPM)
+ * - Fresher / Compulsory Rotating Internship vs Experienced Clinician CVs
+ * - Non-Clinical & Hybrid roles (Front Desk, Accountant, Sales, Marketing, Floor Manager)
+ * - Indian CTC/LPA, DD/MM/YYYY DOB, Personal Details blocks, and Scanned/OCR noisy text
  */
 export async function parseResumeWithTrainedAI(
   buffer: Buffer,
@@ -85,12 +144,23 @@ export async function parseResumeWithTrainedAI(
 }> {
   const doc = await extractTextFromBuffer(buffer, filename);
   const rawText = (doc?.text || '').trim();
+  return parseResumeTextWithTrainedAI(rawText, filename);
+}
+
+export async function parseResumeTextWithTrainedAI(
+  rawTextInput: string,
+  filename: string
+): Promise<{
+  rawText: string;
+  engine: string;
+  extracted: ParsedResumeProfile;
+}> {
+  const rawText = (rawTextInput || '').trim();
   const textLower = rawText.toLowerCase();
 
   // Deterministic regex baseline
   const emailMatch = rawText.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
-  const phoneMatch = rawText.match(/(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)?\d{3,5}[\s-]?\d{4,5}/);
-  const expMatch = rawText.match(/(\d+(?:\.\d+)?)\+?\s*(?:years?|yrs?)\s*(?:of)?\s*(?:clinical|work|professional|relevant|post-qualification)?\s*(?:experience)?/i);
+  const dobMatch = rawText.match(/(?:date of birth|dob)\s*[:\-]+\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}|\d{4}-\d{2}-\d{2})/i);
 
   const fallbackRole = inferRoleFallback(textLower);
   const fallbackName = filename.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
@@ -98,15 +168,15 @@ export async function parseResumeWithTrainedAI(
   let extracted: ParsedResumeProfile = {
     name: '',
     email: emailMatch ? emailMatch[0].trim() : '',
-    phone: phoneMatch && phoneMatch[0].replace(/\D/g, '').length >= 8 ? phoneMatch[0].trim() : '',
-    dob: '',
+    phone: extractBestPhone(rawText),
+    dob: dobMatch ? normalizeDob(dobMatch[1]) : '',
     city: '',
     address: '',
     positionApplied: fallbackRole,
     department: inferDepartmentFromRole(fallbackRole),
     qualification: '',
     license: '',
-    experienceYears: expMatch ? Number(expMatch[1]) : '',
+    experienceYears: extractExperienceFallback(rawText),
     employer: '',
     skills: [],
     noticePeriod: '',
@@ -121,33 +191,71 @@ export async function parseResumeWithTrainedAI(
 
   if (groqKey && groqKey.length > 10 && rawText.length > 25) {
     try {
-      const systemPrompt = `You are a highly trained HR Resume Extraction AI for My Pain Clinic Global (MPC).
-You accurately extract structured candidate profiles from ANY resume format:
-1. Clinical resumes (Physiotherapists, Doctors, Pain Specialists, Pilates/Wellness)
-2. Non-clinical resumes (Front Desk Executives, Accountants, Sales, Marketing, Operations/Floor Managers)
-3. Fresher / Student resumes (with clinical placements/internships) vs Experienced multi-job CVs
-4. Noisy OCR / Two-column / Scanned resumes (e.g. spaced-out letters like "T H E O  B A I L E Y" -> "Theo Bailey")
+      const currentMonthYear = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      const systemPrompt = `You are a highly trained HR Resume Extraction AI for My Pain Clinic Global (MPC), Mumbai.
+You have been trained on real-world Indian and international resume templates across healthcare, clinical, IT/software, operations, front office, finance, and sales/marketing domains.
+Today's date is ${currentMonthYear}.
 
-EXTRACTION RULES:
-- Extract ONLY facts present in the resume. Never invent emails, phones, or fake employers.
-- If a name has spaced-out OCR letters (e.g. "T H E O B A I L E Y"), normalize it to proper title case ("Theo Bailey").
-- Calculate "experienceYears" from stated years (e.g. "6+ years" -> 6) OR by summing non-overlapping employment date ranges up to 2026. For freshers/students with only placements/internships, use 0 or 0.5–1 if they also worked part-time.
-- Match "positionApplied" to the closest role in our catalog if applicable:
-  [Treating Physiotherapist, Senior Treating Physiotherapist, Consulting Doctor, Senior Consulting Doctor, Clinical Director, Floor Manager, Front Desk Executive, Sales Executive, Marketing Manager, Accountant, Wellness Therapist, Pilates Instructor]
-  Otherwise use the exact job title from the resume.
-- Map "department" to one of:
-  [Physiotherapy & Rehabilitation, Clinical Medicine & Pain Management, Front Desk & Patient Relations, Finance & Accounts, Sales & Marketing, Clinic Operations & Administration]
-- Convert annual Indian CTC (e.g. "4.8 LPA" or "₹6,00,000 p.a.") to monthly INR integer (40000 or 50000). Leave null if salary is not mentioned.
-- Write "notes" as a crisp 2-sentence HR Short Profile Summary highlighting role, experience, credentials/education, and top strengths.
+FORMATS YOU MUST HANDLE ACCURATELY:
+1. Indian Clinical / Physiotherapy Resumes:
+   - Headers often include degree suffixes like "Dr. Priya Patel, M.P.T." -> extract name as "Dr. Priya Patel" and qualification as "M.P.T.".
+   - Look for registrations: IAP / MIAP (e.g. "IAP Registration No: L-44210"), OTPT, State Therapy Council, MMC, NMC, BLS/ACLS.
+   - Recognize modalities & techniques: Maitland, Mulligan, McKenzie, Cyriax, NDT, Dry Needling, Cupping Therapy, Kinesio Taping, IFT, TENS, US, SWD, VAS/NPRS outcomes, ACL/TKA/THA rehab.
+   - Freshers with only a 6-month Compulsory Rotating Internship (Ortho, ICU, Neuro, Cardio) -> experienceYears = 0.5 (or 0 if student still studying).
+2. Indian Non-Clinical / Hybrid Resumes:
+   - Hybrid titles like "Front Desk Executive cum Accounts & Admin Assistant" -> match closest primary role or keep exact title.
+   - Often list Notice Period, Current CTC, Expected CTC right under Summary (e.g., "Notice Period: 1 Month" -> "30 days", "Current CTC: ₹3.6 LPA" -> 30000, "Expected CTC: ₹4.8 LPA" -> 40000; if "Negotiable", leave null).
+   - Often have a "PERSONAL DETAILS" block at the bottom with "Date of Birth: DD/MM/YYYY" (convert to YYYY-MM-DD) and "Permanent Address".
+3. Accurate Work Experience Calculation (CRITICAL):
+   - Today's date is ${currentMonthYear}. Treat "Present", "Till Date", "TILL DATE", "Currently working", "Current" as ${currentMonthYear}.
+   - Calculate "experienceYears" strictly from PROFESSIONAL EXPERIENCE / WORK HISTORY date ranges (merge overlapping ranges so concurrent jobs or overlapping internships are NOT double-counted; divide total unique months by 12, rounded to 1 decimal) OR from an explicitly stated total work experience in the Summary/Profile.
+   - Recognize fractional durations written in months: e.g. "10 months" -> 0.8, "6 months" -> 0.5, "4 months" -> 0.3, "8 months" -> 0.7. Sum multiple short stints (e.g. three 6-month roles -> 1.5 years). Exclude short non-work classroom trainings if listed separately.
+   - NEVER count EDUCATION / COLLEGE / SCHOOL date ranges (e.g. "B.E. 2020 - 2023", "BSc.IT 2023 - 2026", "T.Y.B.Com 2019") as work experience!
+   - If a candidate is a fresher with only a 2-month internship, return 0.2. If no work history and no stated experience exist, return 0.
+4. Dual Contacts, Degrees & Name Normalization:
+   - Strip trailing credentials in commas or parentheses from name (e.g. "Dr. ARYAN SHETTY (PT)" -> "Dr. Aryan Shetty", "Rafat Zehra Naqvi (PT)" -> "Rafat Zehra Naqvi").
+   - When dual numbers exist ("Call: 9325603406" and "whatsapp: 8446426733"), always put the primary "Call:" mobile number in "phone".
+   - Recognize Indian degrees: BPTh, BPT, MPT, B.E., B.Sc, BSc.IT, B.M.S., B.Com Honors, T.Y.B.Com, M.Com, ECCED, HSC, SSC.
+   - Normalize "Personal Details" / "Profile" DOB tables with DD/MM/YYYY or DD-MM-YYYY ("DOB:- 20/11/1993" -> "1993-11-20").
+   - Preserve exact emails verbatim (even uncommon spellings) and never invent missing emails, phones, or employers.
+5. Noisy / Scanned / Two-Column Canva PDFs:
+   - Normalize spaced-out OCR names like "T H E O  B A I L E Y" -> "Theo Bailey".
+   - Extract ONLY facts present in the resume.
 
-FEW-SHOT EXAMPLES:
-Example A (Non-Clinical Accounts Resume):
-Input: "ROHIT MEHTA | Mumbai | +91 9820455112 | rohit.mehta@gmail.com | B.Com, M.Com | Senior Accounts Executive at CarePlus Diagnostics (2021 - Present), Junior Accountant at Apex Clinic (2019 - 2021). Skills: Tally Prime, GST Return Filing, TDS, Bank Reconciliation, Payroll. Current CTC: 4.8 LPA. Notice: 30 days."
-Output: {"name":"Rohit Mehta","email":"rohit.mehta@gmail.com","phone":"+91 9820455112","dob":"","city":"Mumbai","address":"","positionApplied":"Accountant","department":"Finance & Accounts","qualification":"M.Com, B.Com","license":"","experienceYears":7,"employer":"CarePlus Diagnostics","skills":["Tally Prime","GST Return Filing","TDS","Bank Reconciliation","Payroll"],"noticePeriod":"30 days","currentSalary":40000,"expectedSalary":null,"notes":"Experienced Accountant (M.Com, 7 yrs) with background in healthcare diagnostics and clinic finance. Proficient in Tally Prime, GST/TDS filings, payroll, and bank reconciliation."}
+CATALOG ROLES:
+[Treating Physiotherapist, Senior Treating Physiotherapist, Consulting Doctor, Senior Consulting Doctor, Clinical Director, Floor Manager, Front Desk Executive, Sales Executive, Marketing Manager, Accountant, Wellness Therapist, Pilates Instructor, Full Stack Developer]
 
-Example B (Scanned Clinical Resume):
-Input: "Dr. Rachel Greenwald | rachel.greenwald@example.com | Minneapolis, MN | Physical Therapist | Doctor of Physical Therapy (DPT), OCS | 6+ years outpatient experience | Senior Physical Therapist at Twin Cities Sports & Orthopedic Rehabilitation (2022-Present) | Skills: Manual Therapy, Joint Mobilization, Gait Analysis, WebPT."
-Output: {"name":"Dr. Rachel Greenwald","email":"rachel.greenwald@example.com","phone":"","dob":"","city":"Minneapolis","address":"","positionApplied":"Senior Treating Physiotherapist","department":"Physiotherapy & Rehabilitation","qualification":"Doctor of Physical Therapy (DPT)","license":"","experienceYears":6,"employer":"Twin Cities Sports & Orthopedic Rehabilitation","skills":["Manual Therapy","Joint Mobilization","Gait Analysis","WebPT"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"Licensed DPT & Orthopedic Clinical Specialist with 6+ years of outpatient sports and orthopedic rehabilitation experience. Skilled in manual therapy, joint mobilization, gait analysis, and WebPT EMR documentation."}`;
+DEPARTMENTS:
+[Physiotherapy & Rehabilitation, Clinical Medicine & Pain Management, Front Desk & Patient Relations, Finance & Accounts, Sales & Marketing, IT & Software, Clinic Operations & Administration]
+
+FEW-SHOT TRAINING EXAMPLES:
+Example 1 (Indian Experienced MPT Physiotherapist):
+Input: "Dr. Rohan Sharma, BPT, MPT (Orthopaedics)\nMumbai | +91 98201 55443 | rohan.sharma@physio.in | IAP Reg No: L-31892\nSUMMARY: 5+ years managing 18 daily OPD orthopedic & post-ACL patients.\nEXPERIENCE: Senior Physiotherapist, Qi Spine Clinic (2022 - Present); Physiotherapist, Nanavati Hospital (2020 - 2022)\nCERTIFICATIONS: Maitland Mobilization, Dry Needling, Kinesiotaping, BLS"
+Output: {"name":"Dr. Rohan Sharma","email":"rohan.sharma@physio.in","phone":"+91 98201 55443","dob":"","city":"Mumbai","address":"","positionApplied":"Senior Treating Physiotherapist","department":"Physiotherapy & Rehabilitation","qualification":"MPT (Orthopaedics), BPT","license":"IAP Reg No: L-31892","experienceYears":6,"employer":"Qi Spine Clinic","skills":["Maitland Mobilization","Dry Needling","Kinesiotaping","Post-ACL Rehabilitation","BLS"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"Senior Physiotherapist (MPT Orthopaedics, IAP registered) with 6 years of clinical experience at Qi Spine Clinic and Nanavati Hospital managing high-volume OPD caseloads. Certified in Maitland mobilization, dry needling, kinesiotaping, and BLS."}
+
+Example 2 (Indian BPT Fresher with Rotating Internship):
+Input: "Aarti Nair | Pune | 9765432109 | aarti.nair@gmail.com\nEDUCATION: Bachelor of Physiotherapy (BPT), MUHS Nashik (2025)\nCLINICAL INTERNSHIP: 6 Months Compulsory Rotating Internship at Sassoon General Hospital (Ortho, Neuro, ICU, Cardio)\nSKILLS: Electrotherapy (IFT, TENS, US), Gait Training, Patient Assessment"
+Output: {"name":"Aarti Nair","email":"aarti.nair@gmail.com","phone":"9765432109","dob":"","city":"Pune","address":"","positionApplied":"Treating Physiotherapist","department":"Physiotherapy & Rehabilitation","qualification":"BPT (MUHS Nashik)","license":"","experienceYears":0.5,"employer":"Sassoon General Hospital (Internship)","skills":["Electrotherapy (IFT, TENS, US)","Gait Training","Patient Assessment","Orthopedic & Neuro Rehab"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"BPT graduate (MUHS Nashik) with 6 months of compulsory rotating clinical internship across Orthopedics, Neurology, ICU, and Cardiopulmonary departments at Sassoon General Hospital. Skilled in electrotherapy modalities, gait training, and patient assessment."}
+
+Example 3 (Indian Hybrid Front Desk + Accounts + Admin with CTC & Personal Details):
+Input: "POOJA KULKARNI | Thane, Maharashtra | +91 9819223344 | pooja.k@mail.com\nNotice Period: 1 Month | Current CTC: ₹3.6 LPA | Expected CTC: ₹4.8 LPA\nEXPERIENCE: Front Desk Executive cum Accounts Assistant, Wellness Diagnostics (2022 - Present)\nSKILLS: Visitor Management, Tally Prime, GST Invoicing, Appointment Scheduling, Zoho CRM\nEDUCATION: B.Com, Mumbai University\nPERSONAL DETAILS: Date of Birth: 14/08/1998 | Permanent Address: Flat 302, Vasant Vihar, Thane West"
+Output: {"name":"Pooja Kulkarni","email":"pooja.k@mail.com","phone":"+91 9819223344","dob":"1998-08-14","city":"Thane","address":"Flat 302, Vasant Vihar, Thane West","positionApplied":"Front Desk Executive","department":"Front Desk & Patient Relations","qualification":"B.Com","license":"","experienceYears":4,"employer":"Wellness Diagnostics","skills":["Visitor Management","Tally Prime","GST Invoicing","Appointment Scheduling","Zoho CRM"],"noticePeriod":"30 days","currentSalary":30000,"expectedSalary":40000,"notes":"Front Desk Executive & Accounts Assistant (B.Com) with 4 years of clinic operations experience at Wellness Diagnostics. Proficient in patient scheduling, visitor management, Tally Prime, GST invoicing, and Zoho CRM."}
+
+Example 4 (Scanned International Clinical Resume):
+Input: "Dr. Rachel Greenwald | rachel.greenwald@example.com | Minneapolis, MN | Physical Therapist | DPT, OCS | 6+ years outpatient experience | Senior Physical Therapist at Twin Cities Sports & Orthopedic Rehabilitation (2022-Present)"
+Output: {"name":"Dr. Rachel Greenwald","email":"rachel.greenwald@example.com","phone":"","dob":"","city":"Minneapolis","address":"","positionApplied":"Senior Treating Physiotherapist","department":"Physiotherapy & Rehabilitation","qualification":"Doctor of Physical Therapy (DPT)","license":"","experienceYears":6,"employer":"Twin Cities Sports & Orthopedic Rehabilitation","skills":["Orthopedic Rehabilitation","Manual Therapy","Sports Injury Rehab"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"Licensed DPT & Orthopedic Clinical Specialist with 6+ years of outpatient sports and orthopedic rehabilitation experience. Skilled in manual therapy, post-operative protocols, and evidence-based care."}
+
+Example 5 (Multi-Job Indian Front Desk / Diagnostic Resume with Overlapping Role):
+Input: "KARINA BAROT | Nalasopara West 401203 | 7385680598 | barotakarina@gmail.com | DOB: 28-05-1998\nEXPERIENCE: Aura Jewels Pvt Ltd (Jan 2026 - Present); VCare Imaging & Diagnostic Centre (Apr 2022 - Nov 2025); Dange Diagnostic Center (2016 - 2021); Siddhi Imaging Center (8 months, 2017)\nEDUCATION: B.Com, Viva College (2020-2021)"
+Output: {"name":"Karina Barot","email":"barotakarina@gmail.com","phone":"7385680598","dob":"1998-05-28","city":"Nalasopara West","address":"Nalasopara West 401203","positionApplied":"Front Desk Executive","department":"Front Desk & Patient Relations","qualification":"B.Com","license":"","experienceYears":9.5,"employer":"Aura Jewels Pvt Ltd","skills":["Front Desk Operations","Appointment Scheduling","Patient Records Management","Billing Inquiries"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"Front Desk Executive & Diagnostic Centre coordinator (B.Com) with ~9.5 years of non-overlapping experience across diagnostic centers and Aura Jewels. Skilled in patient flow, scheduling, medical records, and billing inquiries."}
+
+Example 6 (Indian Full Stack Developer with Non-Overlapping Gap & Overlapping Internship):
+Input: "Sohan Khedekar | Mumbai | +91 7045878466 | khedekarsohan10@gmail.com\nPROFILE: Full Stack Developer with 2+ years experience.\nEXPERIENCE: Being Sevak Pvt. Ltd. (May 2026 - Present); Maventra Pvt. Ltd. (Dec 2024 - July 2025); Vervali Systems (Dec 2023 - Dec 2024; Intern Oct 2023 - Dec 2024)\nEDUCATION: B.E. IT (2020-2023)\nSKILLS: Flutter, MERN Stack, React.js, Next.js, Node.js, AWS (EC2, S3), SQL"
+Output: {"name":"Sohan Khedekar","email":"khedekarsohan10@gmail.com","phone":"+91 7045878466","dob":"","city":"Mumbai","address":"","positionApplied":"Senior Full Stack Developer","department":"IT & Software","qualification":"B.E. in Information Technology","license":"","experienceYears":2.5,"employer":"Being Sevak Pvt. Ltd.","skills":["Flutter","MERN Stack","React.js","Next.js","Node.js","AWS (EC2, S3)","SQL"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"Full Stack Developer (B.E. IT) with 2.5 years of experience building web apps, REST APIs, and Flutter mobile apps at Being Sevak, Maventra, and Vervali Systems. Skilled in MERN/Next.js, AWS, and SQL."}
+
+Example 7 (Short Image Resume with Dual Call/WhatsApp & Month Duration):
+Input: "SHASHI KUMARI\nEXPERIENCE: Tele Caller Executive in Call to Connect company for 10 months at Virar.\nEDUCATION: Bachelor of Science (2018-2022)\nPROFILE: DOB:- 20/11/1993 | Language speak:- Hindi\nCONTACT: Call:- 9325603406 | whatsapp:- 8446426733 | Mail:- rajputsrajsi@gamil.com | Address:- Mira road East, Maharashtra-401107"
+Output: {"name":"Shashi Kumari","email":"rajputsrajsi@gamil.com","phone":"9325603406","dob":"1993-11-20","city":"Mira Road East","address":"Mira road East, Maharashtra-401107","positionApplied":"Sales Executive","department":"Sales & Marketing","qualification":"B.Sc","license":"","experienceYears":0.8,"employer":"Call to Connect","skills":["Telecalling","Customer Handling","Basics in Computer","Hindi Communication"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"Tele Caller Executive (B.Sc) with 10 months of experience at Call to Connect (Virar). Familiar with basic computer operations and fluent in Hindi for client calling."}`;
 
       const userPrompt = `Extract the structured profile from this resume (${filename}) and return ONLY valid JSON matching the exact schema:
 {
@@ -208,7 +316,7 @@ ${rawText.slice(0, 12000)}
             name: normalizeNameSpacing(typeof parsed.name === 'string' ? parsed.name : extracted.name),
             email: typeof parsed.email === 'string' && parsed.email.trim() ? parsed.email.trim() : extracted.email,
             phone: typeof parsed.phone === 'string' && parsed.phone.trim() ? parsed.phone.trim() : extracted.phone,
-            dob: typeof parsed.dob === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dob.trim()) ? parsed.dob.trim() : '',
+            dob: normalizeDob(typeof parsed.dob === 'string' ? parsed.dob : extracted.dob),
             city: typeof parsed.city === 'string' ? parsed.city.trim() : '',
             address: typeof parsed.address === 'string' ? parsed.address.trim() : '',
             positionApplied: pos,
@@ -220,7 +328,7 @@ ${rawText.slice(0, 12000)}
               : extracted.experienceYears,
             employer: typeof parsed.employer === 'string' ? parsed.employer.trim() : '',
             skills: Array.isArray(parsed.skills) ? parsed.skills.map((s: any) => String(s).trim()).filter(Boolean) : [],
-            noticePeriod: typeof parsed.noticePeriod === 'string' ? parsed.noticePeriod.trim() : '',
+            noticePeriod: normalizeNoticePeriod(typeof parsed.noticePeriod === 'string' ? parsed.noticePeriod : ''),
             currentSalary: parsed.currentSalary !== null && parsed.currentSalary !== undefined && !isNaN(Number(parsed.currentSalary)) && Number(parsed.currentSalary) > 0
               ? Number(parsed.currentSalary)
               : '',

@@ -1,4 +1,5 @@
 import express from 'express';
+import os from 'os';
 import cors from 'cors';
 import path from 'path';
 import fs from 'fs';
@@ -118,6 +119,26 @@ app.use('/uploads', express.static(uploadsPath, {
 const handleHealth = async (_req: express.Request, res: express.Response) => {
   const mysqlPing = await pingMySQL();
   const mem = process.memoryUsage();
+  const nets = os.networkInterfaces();
+  let lanIp = 'localhost';
+  const candidates: { name: string; addr: string; score: number }[] = [];
+  for (const name of Object.keys(nets)) {
+    const lowerName = name.toLowerCase();
+    for (const net of nets[name] || []) {
+      if (net.family === 'IPv4' && !net.internal && !net.address.startsWith('169.254.')) {
+        let score = 0;
+        if (lowerName.includes('wi-fi') || lowerName.includes('wifi') || lowerName.includes('wlan') || lowerName.includes('wireless')) score += 50;
+        if (net.address.startsWith('192.168.')) score += 30;
+        else if (net.address.startsWith('10.')) score += 20;
+        if (lowerName.includes('vethernet') || lowerName.includes('wsl') || lowerName.includes('hyper-v') || lowerName.includes('virtual') || lowerName.includes('vmware')) score -= 100;
+        candidates.push({ name, addr: net.address, score });
+      }
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  if (candidates.length > 0) {
+    lanIp = candidates[0].addr;
+  }
 
   const healthData = {
     status: mysqlPing.connected ? 'ok' : 'degraded',
@@ -125,6 +146,8 @@ const handleHealth = async (_req: express.Request, res: express.Response) => {
     clinic: config.clinicName,
     branch: config.clinicBranch,
     environment: config.env,
+    lanIp,
+    port: config.port,
     timestamp: new Date().toISOString(),
     uptimeSeconds: Math.floor(process.uptime()),
     database: {
@@ -238,7 +261,7 @@ async function startServer() {
     console.error('[Startup Error] MySQL initialization failed, operating with fallback:', err?.message || err);
   }
 
-  const server = app.listen(config.port, () => {
+  const server = app.listen(config.port, '0.0.0.0', () => {
     console.log(`====================================================`);
     console.log(`🚀 MPC Global HR Portal Production Server Live`);
     console.log(`🌐 Port: http://localhost:${config.port}`);

@@ -34,7 +34,11 @@ import {
   List,
   ChevronLeft,
   ChevronRight,
-  Award
+  Award,
+  Camera,
+  Smartphone,
+  Copy,
+  Check
 } from 'lucide-react';
 
 interface EmployeeBankViewProps {
@@ -86,6 +90,13 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
   const [isBulkImporting, setIsBulkImporting] = useState(false);
   const [isBulkResumesUploading, setIsBulkResumesUploading] = useState(false);
   const bulkResumeInputRef = useRef<HTMLInputElement | null>(null);
+  const phoneCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const phoneGalleryInputRef = useRef<HTMLInputElement | null>(null);
+  const [isPhoneUploadOpen, setIsPhoneUploadOpen] = useState(false);
+  const [phoneUploadMode, setPhoneUploadMode] = useState<'single_multipage' | 'multiple_people'>('single_multipage');
+  const [queuedPageFiles, setQueuedPageFiles] = useState<File[]>([]);
+  const [mobileLanUrl, setMobileLanUrl] = useState<string>('');
+  const [copiedMobileUrl, setCopiedMobileUrl] = useState(false);
   const [formResumeUrl, setFormResumeUrl] = useState<string | undefined>(undefined);
   const [isParsingSingleResume, setIsParsingSingleResume] = useState(false);
 
@@ -311,6 +322,19 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
     setResumeFileSize('');
     setFormResumeUrl(undefined);
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const openPhoneUploadModal = async () => {
+    setIsPhoneUploadOpen(true);
+    try {
+      const res = await fetch('/api/health');
+      const data = await res.json();
+      const host = data?.lanIp && data.lanIp !== 'localhost' ? data.lanIp : window.location.hostname;
+      const port = window.location.port || data?.port || '4000';
+      setMobileLanUrl(`http://${host}:${port}/#employeeBank`);
+    } catch {
+      setMobileLanUrl(`${window.location.origin}/#employeeBank`);
+    }
   };
 
   // Bulk Multi-Resume Upload (AI extracts profiles + short summaries)
@@ -678,10 +702,22 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
             ref={bulkResumeInputRef}
             type="file"
             multiple
-            accept=".pdf,.doc,.docx,.txt"
+            accept=".pdf,.doc,.docx,.txt,image/*,.jpg,.jpeg,.png,.webp"
             onChange={handleBulkResumesUpload}
             style={{ display: 'none' }}
           />
+
+          <button
+            type="button"
+            onClick={openPhoneUploadModal}
+            disabled={isBulkResumesUploading}
+            className="btn btn-secondary"
+            style={{ display: 'flex', alignItems: 'center', gap: '7px', height: '40px', padding: '0 14px', backgroundColor: '#DEFBE6', borderColor: '#A7F0BA', color: '#0E6027' }}
+            title="Upload physical resume photos from your phone camera or gallery"
+          >
+            <Smartphone size={15} />
+            <span>Phone Photo Scan</span>
+          </button>
 
           <button
             type="button"
@@ -689,7 +725,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
             disabled={isBulkResumesUploading}
             className="btn btn-secondary"
             style={{ display: 'flex', alignItems: 'center', gap: '7px', height: '40px', padding: '0 14px', backgroundColor: '#EDF5FF', borderColor: '#B3D4FF', color: '#0043CE' }}
-            title="Select up to 50 PDF/DOCX resumes at once; AI will auto-extract profiles & short summaries"
+            title="Select up to 50 PDF/DOCX/Photo resumes at once; AI will auto-extract profiles & short summaries"
           >
             {isBulkResumesUploading ? <Loader2 size={15} className="animate-spin" /> : <UploadCloud size={15} />}
             <span>{isBulkResumesUploading ? 'Extracting Resumes...' : 'Bulk Upload Resumes (AI)'}</span>
@@ -1625,7 +1661,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".pdf,.doc,.docx"
+                      accept=".pdf,.doc,.docx,image/*,.jpg,.jpeg,.png,.webp"
                       onChange={handleFileChange}
                       style={{ fontSize: '13px', width: '100%' }}
                     />
@@ -2197,6 +2233,217 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                 >
                   {isBulkImporting ? 'Importing...' : `Import ${csvPreviewRows.length} Employee(s)`}
                 </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 8. Phone Photo Scan & Mobile Upload Modal */}
+      {isPhoneUploadOpen && (
+        <div className="modal-overlay" style={{ zIndex: 1100 }}>
+          <div className="modal-content" style={{ maxWidth: '580px', width: '92%', padding: '28px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid var(--cds-hairline)', paddingBottom: '14px', marginBottom: '18px' }}>
+              <div>
+                <div style={{ fontSize: '12px', fontWeight: 600, color: '#0E6027', marginBottom: '4px' }}>
+                  MOBILE &amp; CAMERA OCR SCANNER
+                </div>
+                <h2 style={{ fontSize: '20px', fontWeight: 500, color: 'var(--cds-ink)', margin: 0 }}>
+                  Upload Physical Resume Photos
+                </h2>
+                <p style={{ fontSize: '13px', color: 'var(--cds-ink-muted)', marginTop: '4px' }}>
+                  Snap photos of paper resumes on your phone or pick photos from your gallery. AI reads the photo text and saves each employee profile.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsPhoneUploadOpen(false)}
+                style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--cds-ink-muted)' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {/* Mode Selector: 1 Employee (Multi-Page) vs Multiple Different Resumes */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', backgroundColor: '#F4F4F4', padding: '4px', borderRadius: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => setPhoneUploadMode('single_multipage')}
+                  style={{
+                    padding: '8px 10px',
+                    border: 'none',
+                    borderRadius: '6px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    backgroundColor: phoneUploadMode === 'single_multipage' ? '#FFFFFF' : 'transparent',
+                    color: phoneUploadMode === 'single_multipage' ? '#0F62FE' : 'var(--cds-ink-muted)',
+                    boxShadow: phoneUploadMode === 'single_multipage' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none'
+                  }}
+                >
+                  1 Employee (2+ Pages)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setPhoneUploadMode('multiple_people'); setQueuedPageFiles([]); }}
+                  style={{
+                    padding: '8px 10px',
+                    border: 'none',
+                    borderRadius: '6px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    backgroundColor: phoneUploadMode === 'multiple_people' ? '#FFFFFF' : 'transparent',
+                    color: phoneUploadMode === 'multiple_people' ? '#0F62FE' : 'var(--cds-ink-muted)',
+                    boxShadow: phoneUploadMode === 'multiple_people' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none'
+                  }}
+                >
+                  Multiple Different People
+                </button>
+              </div>
+
+              {/* Hidden Camera & Gallery Inputs */}
+              <input
+                ref={phoneCameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(e) => {
+                  const files = e.target.files ? Array.from(e.target.files) : [];
+                  if (files.length === 0) return;
+                  if (phoneUploadMode === 'single_multipage') {
+                    setQueuedPageFiles(prev => [...prev, ...files]);
+                    e.target.value = '';
+                  } else {
+                    setIsPhoneUploadOpen(false);
+                    handleBulkResumesUpload(e);
+                  }
+                }}
+                style={{ display: 'none' }}
+              />
+              <input
+                ref={phoneGalleryInputRef}
+                type="file"
+                multiple
+                accept="image/*,.jpg,.jpeg,.png,.webp"
+                onChange={(e) => {
+                  const files = e.target.files ? Array.from(e.target.files) : [];
+                  if (files.length === 0) return;
+                  if (phoneUploadMode === 'single_multipage') {
+                    setQueuedPageFiles(prev => [...prev, ...files]);
+                    e.target.value = '';
+                  } else {
+                    setIsPhoneUploadOpen(false);
+                    handleBulkResumesUpload(e);
+                  }
+                }}
+                style={{ display: 'none' }}
+              />
+
+              {/* Direct Upload Actions */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <button
+                  type="button"
+                  onClick={() => phoneCameraInputRef.current?.click()}
+                  className="btn btn-primary"
+                  style={{ height: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '13px' }}
+                >
+                  <Camera size={16} />
+                  <span>{phoneUploadMode === 'single_multipage' ? `Snap Page ${queuedPageFiles.length + 1}` : 'Take Photo (Camera)'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => phoneGalleryInputRef.current?.click()}
+                  className="btn btn-secondary"
+                  style={{ height: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '13px' }}
+                >
+                  <UploadCloud size={16} />
+                  <span>{phoneUploadMode === 'single_multipage' ? 'Add Pages from Gallery' : 'Select Photos (Multiple)'}</span>
+                </button>
+              </div>
+
+              {/* Queued Pages for Single Multi-Page Resume */}
+              {phoneUploadMode === 'single_multipage' && queuedPageFiles.length > 0 && (
+                <div style={{ backgroundColor: '#DEFBE6', border: '1px solid #A7F0BA', borderRadius: '10px', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 650, color: '#0E6027' }}>
+                    {queuedPageFiles.length} Page(s) Queued for 1 Employee:
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--cds-ink)' }}>
+                    {queuedPageFiles.map((f, idx) => (
+                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#FFFFFF', padding: '6px 10px', borderRadius: '6px' }}>
+                        <span>Page {idx + 1}: {f.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setQueuedPageFiles(prev => prev.filter((_, i) => i !== idx))}
+                          style={{ border: 'none', background: 'transparent', color: '#DA1E28', cursor: 'pointer', fontSize: '11px', fontWeight: 600 }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isBulkResumesUploading}
+                    onClick={async () => {
+                      setIsBulkResumesUploading(true);
+                      setSyncStatus(`Combining ${queuedPageFiles.length} page(s) & extracting 1 employee profile...`);
+                      setIsPhoneUploadOpen(false);
+                      try {
+                        const res = await api.uploadMultiPageEmployeeResume(queuedPageFiles, 'External Database');
+                        setSyncStatus(`Saved ${res.record.name} (${res.pagesCount} pages combined via ${res.engine}).`);
+                        setQueuedPageFiles([]);
+                        onRefresh();
+                      } catch (err: any) {
+                        alert('Multi-page scan failed: ' + (err?.message || 'Unknown error'));
+                        setSyncStatus(null);
+                      } finally {
+                        setIsBulkResumesUploading(false);
+                      }
+                    }}
+                    className="btn btn-primary"
+                    style={{ height: '42px', fontSize: '13px', fontWeight: 650 }}
+                  >
+                    Combine {queuedPageFiles.length} Page(s) &amp; Save 1 Employee
+                  </button>
+                </div>
+              )}
+
+              {/* Open on Phone via Same Wi-Fi */}
+              <div style={{ backgroundColor: '#F4F8FF', border: '1px solid #B3D4FF', borderRadius: '10px', padding: '14px 16px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 650, color: '#0043CE', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Smartphone size={15} />
+                  <span>Want to upload directly from your phone?</span>
+                </div>
+                <p style={{ fontSize: '12px', color: 'var(--cds-ink-muted)', margin: '0 0 10px', lineHeight: 1.45 }}>
+                  1. Connect your phone to the <strong>same Wi-Fi</strong> as this computer.<br />
+                  2. Open this link in your phone browser, then tap <strong>Phone Photo Scan → Take Photo</strong>:
+                </p>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <input
+                    type="text"
+                    readOnly
+                    value={mobileLanUrl || 'Loading local Wi-Fi URL...'}
+                    className="form-input"
+                    style={{ flex: 1, height: '36px', fontSize: '12px', fontFamily: 'var(--font-mono)', backgroundColor: '#FFFFFF' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (mobileLanUrl) {
+                        navigator.clipboard.writeText(mobileLanUrl);
+                        setCopiedMobileUrl(true);
+                        setTimeout(() => setCopiedMobileUrl(false), 2500);
+                      }
+                    }}
+                    className="btn btn-secondary"
+                    style={{ height: '36px', padding: '0 12px', fontSize: '12px', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '5px' }}
+                  >
+                    {copiedMobileUrl ? <Check size={14} color="#198038" /> : <Copy size={14} />}
+                    <span>{copiedMobileUrl ? 'Copied' : 'Copy Link'}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>

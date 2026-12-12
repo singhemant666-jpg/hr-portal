@@ -539,6 +539,30 @@ class ApiClient {
     return res.json();
   }
 
+  public async uploadMultiPageEmployeeResume(files: File[], recordType = 'External Database'): Promise<{
+    success: boolean;
+    pagesCount: number;
+    engine: string;
+    record: EmployeeBankRecord;
+  }> {
+    const fd = new FormData();
+    files.forEach(f => fd.append('resumes', f));
+    fd.append('recordType', recordType);
+    const res = await fetch(`${API_BASE}/employee-bank/upload-multipage-resume`, {
+      method: 'POST',
+      headers: {
+        'X-User-Role': this.currentRole,
+        'X-User-Name': encodeURIComponent(this.userName)
+      },
+      body: fd
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to upload multi-page resume');
+    }
+    return res.json();
+  }
+
   public async aiMatchEmployeeBank(params: {
     targetPosition?: string;
     query?: string;

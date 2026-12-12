@@ -5,7 +5,8 @@ import fs from 'fs';
 import { db } from '../data/db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { EmployeeBankRecord } from '../../src/types';
-import { parseResumeWithTrainedAI } from '../utils/aiResumeProfileParser';
+import { parseResumeWithTrainedAI, parseResumeTextWithTrainedAI } from '../utils/aiResumeProfileParser';
+import { extractTextFromBuffer } from '../utils/resumeExtractor';
 
 const router = express.Router();
 
@@ -372,45 +373,82 @@ router.post('/bulk-upload-resumes', authenticate, bulkResumeUpload.array('resume
     const now = new Date().toISOString();
     const year = new Date().getFullYear();
 
-    const extractOne = async (file: Express.Multer.File, idx: number): Promise<EmployeeBankRecord> => {
+    const extractOne = async (file: Express.Multer.File, idx: number): Promise<{ record: EmployeeBankRecord; rawText: string }> => {
       const fileUrl = `/uploads/${file.filename}`;
       const fileSize = `${(file.size / (1024 * 1024)).toFixed(2)} MB`;
       const fallbackName = file.originalname.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
 
-      const { extracted } = await parseResumeWithTrainedAI(fs.readFileSync(file.path), file.originalname);
+      const { rawText, extracted } = await parseResumeWithTrainedAI(fs.readFileSync(file.path), file.originalname);
 
       return {
-        id: `EB-${year}-${String(Date.now()).slice(-4)}${String(idx).padStart(2, '0')}`,
-        name: extracted.name || fallbackName,
-        phone: extracted.phone || '',
-        email: extracted.email || '',
-        position: extracted.positionApplied || 'Treating Physiotherapist',
-        department: extracted.department || 'Physiotherapy & Rehabilitation',
-        clinicBranch: extracted.city || 'Mumbai',
-        recordType: defaultRecordType,
-        yearsOfExperience: Number(extracted.experienceYears) || 0,
-        lastDrawnSalary: extracted.currentSalary ? String(extracted.currentSalary) : undefined,
-        previousCompany: extracted.employer || undefined,
-        performanceRating: 4,
-        rehireEligible: 'Eligible',
-        skills: extracted.skills.length > 0 ? extracted.skills : [extracted.positionApplied || 'Clinical Care'],
-        notes: extracted.notes,
-        resumeFileName: file.originalname,
-        resumeUrl: fileUrl,
-        resumeFileSize: fileSize,
-        contactCount: 0,
-        createdAt: now,
-        updatedAt: now
+        rawText,
+        record: {
+          id: `EB-${year}-${String(Date.now()).slice(-4)}${String(idx).padStart(2, '0')}`,
+          name: extracted.name || fallbackName,
+          phone: extracted.phone || '',
+          email: extracted.email || '',
+          position: extracted.positionApplied || 'Treating Physiotherapist',
+          department: extracted.department || 'Physiotherapy & Rehabilitation',
+          clinicBranch: extracted.city || 'Mumbai',
+          recordType: defaultRecordType,
+          yearsOfExperience: Number(extracted.experienceYears) || 0,
+          lastDrawnSalary: extracted.currentSalary ? String(extracted.currentSalary) : undefined,
+          previousCompany: extracted.employer || undefined,
+          performanceRating: 4,
+          rehireEligible: 'Eligible',
+          skills: extracted.skills.length > 0 ? extracted.skills : [extracted.positionApplied || 'Clinical Care'],
+          notes: extracted.notes,
+          resumeFileName: file.originalname,
+          resumeUrl: fileUrl,
+          resumeFileSize: fileSize,
+          contactCount: 0,
+          createdAt: now,
+          updatedAt: now
+        }
       };
     };
 
     // Process in small concurrent batches so Groq rate limits & CPU stay happy
-    const results: EmployeeBankRecord[] = [];
+    const extractedItems: { record: EmployeeBankRecord; rawText: string }[] = [];
     const concurrency = 4;
     for (let i = 0; i < files.length; i += concurrency) {
       const batch = files.slice(i, i + concurrency);
       const batchOut = await Promise.all(batch.map((f, bIdx) => extractOne(f, i + bIdx)));
-      results.push(...batchOut);
+      extractedItems.push(...batchOut);
+    }
+
+    // Smart multi-page merge: if two files in the same batch have the exact same normalized name
+    // and at least one lacks phone/email (typical of Page 1 + Page 2 of one resume), combine them!
+    const groupedByName = new Map<string, { record: EmployeeBankRecord; rawText: string }[]>();
+    for (const item of extractedItems) {
+      const normName = item.record.name.toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!groupedByName.has(normName)) groupedByName.set(normName, []);
+      groupedByName.get(normName)!.push(item);
+    }
+
+    const results: EmployeeBankRecord[] = [];
+    for (const [, group] of groupedByName.entries()) {
+      if (group.length > 1 && group.some(g => !g.record.phone || !g.record.email)) {
+        const combinedText = group.map((g, i) => `--- Page ${i + 1} ---\n${g.rawText}`).join('\n\n');
+        const primary = group.find(g => g.record.phone || g.record.email) || group[0];
+        const { extracted } = await parseResumeTextWithTrainedAI(combinedText, primary.record.resumeFileName || 'multi-page-resume');
+        results.push({
+          ...primary.record,
+          name: extracted.name || primary.record.name,
+          phone: extracted.phone || primary.record.phone,
+          email: extracted.email || primary.record.email,
+          position: extracted.positionApplied || primary.record.position,
+          department: extracted.department || primary.record.department,
+          clinicBranch: extracted.city || primary.record.clinicBranch,
+          yearsOfExperience: Number(extracted.experienceYears) || primary.record.yearsOfExperience,
+          lastDrawnSalary: extracted.currentSalary ? String(extracted.currentSalary) : primary.record.lastDrawnSalary,
+          previousCompany: extracted.employer || primary.record.previousCompany,
+          skills: extracted.skills.length > 0 ? extracted.skills : primary.record.skills,
+          notes: extracted.notes || primary.record.notes
+        });
+      } else {
+        results.push(...group.map(g => g.record));
+      }
     }
 
     await db.addEmployeeBankRecordsBulk(results);
@@ -432,6 +470,82 @@ router.post('/bulk-upload-resumes', authenticate, bulkResumeUpload.array('resume
   } catch (err: any) {
     console.error('[Employee Bank Bulk Upload Resumes] Error:', err);
     res.status(500).json({ error: err?.message || 'Failed to process bulk resumes' });
+  }
+});
+
+// POST /api/employee-bank/upload-multipage-resume - Combine multiple page photos (Page 1, Page 2...) into 1 employee profile
+router.post('/upload-multipage-resume', authenticate, bulkResumeUpload.array('resumes', 15), async (req: AuthRequest, res) => {
+  try {
+    const files = (req.files as Express.Multer.File[]) || [];
+    if (files.length === 0) {
+      return res.status(400).json({ error: 'Please upload at least one page of the resume' });
+    }
+
+    const defaultRecordType = (req.body?.recordType as EmployeeBankRecord['recordType']) || 'External Database';
+    const pageTexts: string[] = [];
+    let totalBytes = 0;
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      totalBytes += f.size;
+      const doc = await extractTextFromBuffer(fs.readFileSync(f.path), f.originalname);
+      if (doc?.text?.trim()) {
+        pageTexts.push(`--- Page ${i + 1} ---\n${doc.text.trim()}`);
+      }
+    }
+
+    const combinedText = pageTexts.join('\n\n');
+    const primaryFile = files[0];
+    const { engine, extracted } = await parseResumeTextWithTrainedAI(combinedText, primaryFile.originalname);
+
+    const now = new Date().toISOString();
+    const year = new Date().getFullYear();
+    const fallbackName = primaryFile.originalname.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+
+    const record: EmployeeBankRecord = {
+      id: `EB-${year}-${String(Date.now()).slice(-4)}00`,
+      name: extracted.name || fallbackName,
+      phone: extracted.phone || '',
+      email: extracted.email || '',
+      position: extracted.positionApplied || 'Treating Physiotherapist',
+      department: extracted.department || 'Physiotherapy & Rehabilitation',
+      clinicBranch: extracted.city || 'Mumbai',
+      recordType: defaultRecordType,
+      yearsOfExperience: Number(extracted.experienceYears) || 0,
+      lastDrawnSalary: extracted.currentSalary ? String(extracted.currentSalary) : undefined,
+      previousCompany: extracted.employer || undefined,
+      performanceRating: 4,
+      rehireEligible: 'Eligible',
+      skills: extracted.skills.length > 0 ? extracted.skills : [extracted.positionApplied || 'Clinical Care'],
+      notes: extracted.notes,
+      resumeFileName: `${files.length} pages (${primaryFile.originalname})`,
+      resumeUrl: `/uploads/${primaryFile.filename}`,
+      resumeFileSize: `${(totalBytes / (1024 * 1024)).toFixed(2)} MB`,
+      contactCount: 0,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    db.addEmployeeBankRecord(record);
+
+    db.logAudit({
+      userId: req.user?.id || 'USR-CURRENT',
+      userName: req.user?.name || 'HR Manager',
+      role: req.user?.role || 'hr_manager',
+      action: 'EMPLOYEE_BANK_MULTIPAGE_RESUME',
+      target: `${record.id} (${record.name})`,
+      details: `Combined ${files.length} resume pages into 1 employee profile via ${engine}.`
+    });
+
+    res.status(201).json({
+      success: true,
+      pagesCount: files.length,
+      engine,
+      record
+    });
+  } catch (err: any) {
+    console.error('[Employee Bank Multi-Page Resume] Error:', err);
+    res.status(500).json({ error: err?.message || 'Failed to process multi-page resume' });
   }
 });
 

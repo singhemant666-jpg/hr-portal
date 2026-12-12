@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import mammoth from 'mammoth';
+import sharp from 'sharp';
 import { createWorker } from 'tesseract.js';
 
 // pdf-parse import handling for CJS/ESM compatibility
@@ -142,12 +143,42 @@ async function extractPdf(buffer: Buffer): Promise<ExtractedDocument> {
 async function extractImageOcr(buffer: Buffer): Promise<ExtractedDocument> {
   const worker = await createWorker('eng');
   try {
-    const { data } = await worker.recognize(buffer);
-    const fullText = (data?.text || '').trim();
+    // 1. Apply EXIF orientation, downscale huge phone photos cleanly, and enhance contrast
+    const basePng = await sharp(buffer)
+      .rotate()
+      .resize({ width: 2200, height: 2200, fit: 'inside', withoutEnlargement: true })
+      .grayscale()
+      .normalize()
+      .png()
+      .toBuffer();
+
+    let bestText = '';
+    let bestConf = -1;
+
+    const firstPass = await worker.recognize(basePng);
+    bestConf = firstPass?.data?.confidence ?? 0;
+    bestText = (firstPass?.data?.text || '').trim();
+
+    // 2. If confidence is low (< 58), the phone photo may be rotated 90/270/180 without EXIF orientation
+    if (bestConf < 58) {
+      console.log(`[ResumeExtractor] Low OCR confidence (${bestConf}), testing 90/270/180 rotations...`);
+      for (const angle of [90, 270, 180]) {
+        const rotBuf = await sharp(basePng).rotate(angle).png().toBuffer();
+        const pass = await worker.recognize(rotBuf);
+        const conf = pass?.data?.confidence ?? 0;
+        const txt = (pass?.data?.text || '').trim();
+        if (conf > bestConf && txt.length > 20) {
+          bestConf = conf;
+          bestText = txt;
+        }
+        if (bestConf >= 65) break;
+      }
+    }
+
     return {
-      text: fullText,
+      text: bestText,
       pageCount: 1,
-      pages: [{ pageNumber: 1, text: fullText }],
+      pages: [{ pageNumber: 1, text: bestText }],
       fileType: 'unknown'
     };
   } finally {
