@@ -8,6 +8,7 @@ import { EmployeeBankRecord } from '../../src/types';
 import { parseResumeWithTrainedAI, parseResumeTextWithTrainedAI, parseMultipleResumePagesWithTrainedAI } from '../utils/aiResumeProfileParser';
 import { isImageFile, mergeImagePagesIntoSingleResume } from '../utils/mergeResumePages';
 import { findDuplicateEmployeeBankRecord } from '../utils/employeeDuplicateCheck';
+import { recordResumeCorrections, getAILearningStats } from '../utils/aiLearningMemory';
 import { extractTextFromBuffer } from '../utils/resumeExtractor';
 
 const router = express.Router();
@@ -102,6 +103,11 @@ router.get('/', authenticate, (req, res) => {
   res.json(records);
 });
 
+// GET /api/employee-bank/ai-memory - Inspect self-learned AI resume rules & HR correction lessons
+router.get('/ai-memory', authenticate, (_req, res) => {
+  res.json(getAILearningStats());
+});
+
 // GET /api/employee-bank/:id
 router.get('/:id', authenticate, (req, res) => {
   const item = db.employeeBank.find(r => r.id === req.params.id);
@@ -176,8 +182,17 @@ router.put('/:id', authenticate, (req: AuthRequest, res) => {
   const id = req.params.id as string;
   const updates = req.body;
 
+  const existingBefore = db.employeeBank.find(e => e.id === id);
+  const beforeSnapshot = existingBefore ? { ...existingBefore } : null;
+
   const updated = db.updateEmployeeBankRecord(id, updates);
   if (!updated) return res.status(404).json({ error: 'Record not found in employee bank' });
+
+  // Self-learning loop: automatically learn from HR edits so the AI stops repeating mistakes
+  let learnedCount = 0;
+  if (beforeSnapshot) {
+    learnedCount = recordResumeCorrections(beforeSnapshot, updated);
+  }
 
   db.logAudit({
     userId: req.user?.id || 'USR-CURRENT',
@@ -185,7 +200,7 @@ router.put('/:id', authenticate, (req: AuthRequest, res) => {
     role: req.user?.role || 'hr_manager',
     action: 'EMPLOYEE_BANK_RECORD_UPDATED',
     target: `${updated.id} (${updated.name})`,
-    details: `Updated talent bank record for ${updated.name}. Position: ${updated.position}. Rehire: ${updated.rehireEligible}.`
+    details: `Updated talent bank record for ${updated.name}. Position: ${updated.position}. Rehire: ${updated.rehireEligible}.${learnedCount > 0 ? ` AI learned ${learnedCount} correction(s).` : ''}`
   });
 
   res.json(updated);

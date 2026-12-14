@@ -1,4 +1,5 @@
 import { extractTextFromBuffer } from './resumeExtractor';
+import { buildLearnedPromptBlock, applyLearnedCorrections } from './aiLearningMemory';
 
 export interface ParsedResumeProfile {
   name: string;
@@ -167,7 +168,9 @@ CATALOG ROLES:
 [Treating Physiotherapist, Senior Treating Physiotherapist, Consulting Doctor, Senior Consulting Doctor, Clinical Director, Floor Manager, Front Desk Executive, Sales Executive, Marketing Manager, Accountant, Wellness Therapist, Pilates Instructor, Full Stack Developer]
 
 DEPARTMENTS:
-[Physiotherapy & Rehabilitation, Clinical Medicine & Pain Management, Front Desk & Patient Relations, Finance & Accounts, Sales & Marketing, IT & Software, Clinic Operations & Administration]`;
+[Physiotherapy & Rehabilitation, Clinical Medicine & Pain Management, Front Desk & Patient Relations, Finance & Accounts, Sales & Marketing, IT & Software, Clinic Operations & Administration]
+
+${buildLearnedPromptBlock()}`;
 }
 
 const MONTH_INDEX_MAP: Record<string, number> = {
@@ -305,15 +308,21 @@ function mapParsedJsonToProfile(parsed: any, fallback: ParsedResumeProfile): Par
     ? Number(parsed.experienceYears)
     : fallback.experienceYears;
 
-  return {
+  const learned = applyLearnedCorrections({
     name: normalizeNameSpacing(typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name : fallback.name),
+    positionApplied: pos,
+    department: dept
+  });
+
+  return {
+    name: learned.name,
     email: typeof parsed.email === 'string' && parsed.email.trim() ? parsed.email.trim() : fallback.email,
     phone: typeof parsed.phone === 'string' && parsed.phone.trim() ? parsed.phone.trim() : fallback.phone,
     dob: normalizeDob(typeof parsed.dob === 'string' && parsed.dob.trim() ? parsed.dob : fallback.dob),
     city: typeof parsed.city === 'string' ? parsed.city.trim() : '',
     address: typeof parsed.address === 'string' ? parsed.address.trim() : '',
-    positionApplied: pos,
-    department: dept,
+    positionApplied: learned.positionApplied,
+    department: learned.department,
     qualification: typeof parsed.qualification === 'string' ? parsed.qualification.trim() : '',
     license: typeof parsed.license === 'string' ? parsed.license.trim() : '',
     experienceYears: computedExp !== null ? computedExp : llmExp,
