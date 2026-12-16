@@ -38,7 +38,8 @@ import {
   Camera,
   Smartphone,
   Copy,
-  Check
+  Check,
+  Pencil
 } from 'lucide-react';
 
 interface EmployeeBankViewProps {
@@ -113,6 +114,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [editingRecord, setEditingRecord] = useState<EmployeeBankRecord | null>(null);
   const [reachOutRecord, setReachOutRecord] = useState<EmployeeBankRecord | null>(null);
   const [reachOutChannel, setReachOutChannel] = useState<'whatsapp' | 'email' | 'phone'>('whatsapp');
   const [reachOutTemplate, setReachOutTemplate] = useState('opening');
@@ -169,9 +171,47 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
     return Array.from(set);
   }, [records]);
 
+  const getDoctorDegreeLabel = (r: EmployeeBankRecord): 'BPT' | 'MPT' | 'BPT & MPT' | null => {
+    const roleDept = `${r.position || ''} ${r.department || ''}`.toLowerCase();
+    const isClinical = /physio|physical\s*therap|doctor|rehab|clinical\s*medicine/.test(roleDept);
+    if (!isClinical) return null;
+
+    const hay = `${r.name || ''} ${r.position || ''} ${r.notes || ''} ${(r.skills || []).join(' ')}`.toLowerCase();
+    const hasBpt = /\b(?:bpt|bpth|b\.p\.t)\b|bachelor(?:'s|s)?\s*(?:of|in|degree)?/i.test(hay);
+    const hasMpt = /\b(?:mpt|mpth|m\.p\.t)\b|master(?:'s|s)?\s*(?:of|in|degree)?|msc\s+in\s+physio|m\.sc\.?.*physio/i.test(hay);
+
+    if (hasBpt && hasMpt) return 'BPT & MPT';
+    if (hasMpt) return 'MPT';
+    if (hasBpt) return 'BPT';
+    return null;
+  };
+
+  const getDisplayRoleLabel = (r: EmployeeBankRecord): string => {
+    const deg = getDoctorDegreeLabel(r);
+    if (deg) return `Doctor (${deg})`;
+    return r.position;
+  };
+
   const positions = useMemo(() => {
-    const set = new Set<string>(mpcRoles);
-    records.forEach(r => { if (r.position) set.add(r.position); });
+    const hiddenRoles = new Set([
+      'Treating Physiotherapist',
+      'Senior Treating Physiotherapist',
+      'Physiotherapist',
+      'Consulting Doctor',
+      'Senior Consulting Doctor',
+      'Clinical Director'
+    ]);
+    const set = new Set<string>([
+      'Doctor (BPT)',
+      'Doctor (MPT)',
+      'Doctor (BPT & MPT)'
+    ]);
+    mpcRoles.forEach(r => { if (r && !hiddenRoles.has(r)) set.add(r); });
+    records.forEach(r => {
+      if (r.position && !hiddenRoles.has(r.position) && !/consulting\s*doctor/i.test(r.position)) {
+        set.add(r.position);
+      }
+    });
     return Array.from(set);
   }, [records]);
 
@@ -199,9 +239,18 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
         return false;
       }
 
-      // Position
-      if (positionFilter !== 'All' && r.position !== positionFilter) {
-        return false;
+      // Position / Degree Filter (Doctor BPT, MPT, and BPT & MPT)
+      if (positionFilter !== 'All') {
+        const deg = getDoctorDegreeLabel(r);
+        if (positionFilter === 'Doctor (BPT)') {
+          if (deg !== 'BPT' && deg !== 'BPT & MPT') return false;
+        } else if (positionFilter === 'Doctor (MPT)') {
+          if (deg !== 'MPT' && deg !== 'BPT & MPT') return false;
+        } else if (positionFilter === 'Doctor (BPT & MPT)') {
+          if (deg !== 'BPT & MPT') return false;
+        } else if (r.position !== positionFilter) {
+          return false;
+        }
       }
 
       // Experience range
@@ -466,6 +515,62 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const resetEmployeeForm = () => {
+    setEditingRecord(null);
+    setFormName('');
+    setFormPhone('');
+    setFormEmail('');
+    setFormCustomPosition('');
+    setFormPreviousCompany('');
+    setFormDateOfJoining('');
+    setFormLastWorkingDay('');
+    setFormExperience('');
+    setFormLastSalary('');
+    setFormReason('');
+    setFormSkills('');
+    setFormNotes('');
+    setFormError('');
+    setResumeFile(null);
+    setResumeFileName('');
+    setResumeFileSize('');
+    setFormResumeUrl(undefined);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleOpenEditModal = (rec: EmployeeBankRecord) => {
+    setEditingRecord(rec);
+    setFormName(rec.name || '');
+    setFormPhone(rec.phone || '');
+    setFormEmail(rec.email || '');
+    const isStandardRole = mpcRoles.includes(rec.position as any);
+    if (isStandardRole) {
+      setFormPosition(rec.position);
+      setFormCustomPosition('');
+    } else {
+      setFormPosition('Other');
+      setFormCustomPosition(rec.position || '');
+    }
+    setFormDepartment(rec.department || 'Physiotherapy & Rehabilitation');
+    setFormRecordType(rec.recordType || 'External Database');
+    setFormBranch(rec.clinicBranch || 'Mumbai');
+    setFormPreviousCompany(rec.previousCompany || '');
+    setFormDateOfJoining(rec.dateOfJoining || '');
+    setFormLastWorkingDay(rec.lastWorkingDay || '');
+    setFormExperience(rec.yearsOfExperience !== undefined && rec.yearsOfExperience !== null ? rec.yearsOfExperience : '');
+    setFormLastSalary(rec.lastDrawnSalary ? String(rec.lastDrawnSalary) : '');
+    setFormReason(rec.reasonForLeaving || '');
+    setFormRating(Number(rec.performanceRating) || 4);
+    setFormRehire(rec.rehireEligible || 'Eligible');
+    setFormSkills(Array.isArray(rec.skills) ? rec.skills.join(', ') : '');
+    setFormNotes(rec.notes || '');
+    setResumeFile(null);
+    setResumeFileName(rec.resumeFileName || '');
+    setResumeFileSize(rec.resumeFileSize || '');
+    setFormResumeUrl(rec.resumeUrl || undefined);
+    setFormError('');
+    setIsAddModalOpen(true);
+  };
+
   const handleDeleteRecord = async (rec: EmployeeBankRecord) => {
     if (!window.confirm(`Delete ${rec.name} (${rec.id}) from Employee Data Bank?`)) return;
     try {
@@ -537,7 +642,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
         }
       }
 
-      await api.createEmployeeBankRecord({
+      const payload = {
         name: formName.trim(),
         phone: formPhone.trim(),
         email: formEmail.trim(),
@@ -558,21 +663,18 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
         resumeFileName: finalResumeFileName || undefined,
         resumeUrl: uploadedResumeUrl || (finalResumeFileName ? `/uploads/${finalResumeFileName}` : undefined),
         resumeFileSize: finalResumeFileSize || undefined
-      });
+      };
+
+      if (editingRecord) {
+        await api.updateEmployeeBankRecord(editingRecord.id, payload);
+        setSyncStatus(`Updated ${formName.trim()} (${editingRecord.id}) — AI learned from your edits.`);
+      } else {
+        await api.createEmployeeBankRecord(payload);
+        setSyncStatus(`Added ${formName.trim()} to Employee Data Bank.`);
+      }
 
       setIsAddModalOpen(false);
-      // Reset form
-      setFormName('');
-      setFormPhone('');
-      setFormEmail('');
-      setFormCustomPosition('');
-      setFormPreviousCompany('');
-      setFormNotes('');
-      setResumeFile(null);
-      setResumeFileName('');
-      setResumeFileSize('');
-      setFormResumeUrl(undefined);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      resetEmployeeForm();
 
       onRefresh();
     } catch (err: any) {
@@ -1223,7 +1325,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                         <div style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>{r.phone || r.email || r.id}</div>
                       </td>
                       <td style={{ padding: '12px 14px' }}>
-                        <div style={{ fontWeight: 500, color: 'var(--cds-primary)', fontSize: '13px' }}>{r.position}</div>
+                        <div style={{ fontWeight: 500, color: 'var(--cds-primary)', fontSize: '13px' }}>{getDisplayRoleLabel(r)}</div>
                         <div style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>{r.department}</div>
                       </td>
                       <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
@@ -1273,6 +1375,14 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                             <Mail size={13} />
                           </button>
                           <button
+                            onClick={() => handleOpenEditModal(r)}
+                            className="btn"
+                            style={{ height: '30px', padding: '0 8px', fontSize: '11px', backgroundColor: '#EDF5FF', color: '#0043CE', border: '1px solid #D0E2FF' }}
+                            title="Edit Employee Profile"
+                          >
+                            <Pencil size={13} />
+                          </button>
+                          <button
                             onClick={() => handleDeleteRecord(r)}
                             className="btn"
                             style={{ height: '30px', padding: '0 8px', fontSize: '11px', backgroundColor: '#FFF1F1', color: '#DA1E28', border: '1px solid #FFD7D9' }}
@@ -1320,7 +1430,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                           </span>
                         </div>
                         <div style={{ fontSize: '14px', color: 'var(--cds-primary)', fontWeight: 500, marginTop: '2px' }}>
-                          {r.position}
+                          {getDisplayRoleLabel(r)}
                         </div>
                         <div style={{ fontSize: '12px', color: 'var(--cds-ink-muted)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                           <span>{r.department}</span>
@@ -1550,6 +1660,25 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                     </button>
 
                     <button
+                      onClick={() => handleOpenEditModal(r)}
+                      className="btn"
+                      style={{
+                        height: '36px',
+                        padding: '0 12px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: '#EDF5FF',
+                        color: '#0043CE',
+                        border: '1px solid #D0E2FF',
+                        cursor: 'pointer'
+                      }}
+                      title="Edit Employee Profile"
+                    >
+                      <Pencil size={14} />
+                    </button>
+
+                    <button
                       onClick={() => handleDeleteRecord(r)}
                       className="btn"
                       style={{
@@ -1620,13 +1749,15 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
           <div className="modal-content" style={{ maxWidth: '800px', maxHeight: '92vh', overflowY: 'auto', padding: '32px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--cds-hairline)', paddingBottom: '16px', marginBottom: '20px' }}>
               <div>
-                <div style={{ fontSize: '13px', color: 'var(--cds-primary)' }}>Employee Database · MPC Global</div>
+                <div style={{ fontSize: '13px', color: 'var(--cds-primary)' }}>
+                  {editingRecord ? `Editing Profile · ${editingRecord.id}` : 'Employee Database · MPC Global'}
+                </div>
                 <h2 style={{ fontSize: '22px', fontWeight: 300, color: 'var(--cds-ink)', margin: 0 }}>
-                  Add Employee Profile to Talent Bank
+                  {editingRecord ? 'Edit Employee Profile (AI Self-Learns from Fixes)' : 'Add Employee Profile to Talent Bank'}
                 </h2>
               </div>
               <button
-                onClick={() => setIsAddModalOpen(false)}
+                onClick={() => { setIsAddModalOpen(false); resetEmployeeForm(); }}
                 style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--cds-ink-muted)' }}
               >
                 <X size={20} />
@@ -1954,7 +2085,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '12px' }}>
                 <button
                   type="button"
-                  onClick={() => setIsAddModalOpen(false)}
+                  onClick={() => { setIsAddModalOpen(false); resetEmployeeForm(); }}
                   className="btn btn-secondary"
                 >
                   Cancel
@@ -1966,7 +2097,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                   style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
                 >
                   <UserCheck size={16} />
-                  <span>{isSubmitting ? 'Saving...' : 'Save to Employee Bank'}</span>
+                  <span>{isSubmitting ? 'Saving...' : editingRecord ? 'Save Changes' : 'Save to Employee Bank'}</span>
                 </button>
               </div>
             </form>

@@ -339,10 +339,108 @@ function mapParsedJsonToProfile(parsed: any, fallback: ParsedResumeProfile): Par
   };
 }
 
+function buildEmptyProfileFallback(filename: string): ParsedResumeProfile {
+  return {
+    name: filename.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim(),
+    email: '',
+    phone: '',
+    dob: '',
+    city: '',
+    address: '',
+    positionApplied: 'Treating Physiotherapist',
+    department: 'Physiotherapy & Rehabilitation',
+    qualification: '',
+    license: '',
+    experienceYears: '',
+    employer: '',
+    skills: [],
+    noticePeriod: '',
+    currentSalary: '',
+    expectedSalary: '',
+    notes: ''
+  };
+}
+
+async function callOpenRouterVisionParser(
+  pages: Array<{ buffer: Buffer; filename: string }>,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<{ engine: string; extracted: ParsedResumeProfile } | null> {
+  const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
+  const openRouterModel = process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-3.7-flash';
+  const totalBytes = pages.reduce((sum, p) => sum + p.buffer.length, 0);
+  if (!openRouterKey || openRouterKey.length < 10 || totalBytes > 18 * 1024 * 1024) return null;
+
+  const contentParts: any[] = [];
+  for (const p of pages) {
+    const mimeType = getMimeTypeForResume(p.filename);
+    if (!mimeType) return null;
+    const base64 = p.buffer.toString('base64');
+    if (mimeType === 'application/pdf') {
+      contentParts.push({
+        type: 'file',
+        file: {
+          filename: p.filename,
+          file_data: `data:application/pdf;base64,${base64}`
+        }
+      });
+    } else {
+      contentParts.push({
+        type: 'image_url',
+        image_url: {
+          url: `data:${mimeType};base64,${base64}`
+        }
+      });
+    }
+  }
+  contentParts.push({ type: 'text', text: userPrompt });
+
+  try {
+    const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${openRouterKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'http://localhost:4000',
+        'X-Title': 'MPC Global HR Portal'
+      },
+      body: JSON.stringify({
+        model: openRouterModel,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: contentParts }
+        ],
+        temperature: 0.1,
+        response_format: { type: 'json_object' }
+      })
+    });
+
+    if (resp.ok) {
+      const data: any = await resp.json();
+      const rawContent = data?.choices?.[0]?.message?.content;
+      if (rawContent) {
+        const cleaned = String(rawContent).replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+        const parsed = JSON.parse(cleaned);
+        const extracted = mapParsedJsonToProfile(parsed, buildEmptyProfileFallback(pages[0].filename));
+        return {
+          engine: `OpenRouter (${openRouterModel})${pages.length > 1 ? ` · ${pages.length} pages` : ''}`,
+          extracted
+        };
+      }
+    } else {
+      const errBody = await resp.text().catch(() => '');
+      console.warn(`[Trained Resume Parser] OpenRouter HTTP ${resp.status}, falling back:`, errBody.slice(0, 220));
+    }
+  } catch (err: any) {
+    console.warn('[Trained Resume Parser] OpenRouter error, falling back:', err?.message);
+  }
+  return null;
+}
+
 /**
  * Web-trained multi-format AI resume parser supporting:
- * - Native Gemini 2.5 Flash multimodal vision for PDFs and phone photos (with thinkingBudget: 0)
- * - Automatic fallback to Tesseract OCR + Groq AI for text extraction
+ * - OpenRouter Vision (google/gemini-2.5-flash) primary for PDFs & phone photos
+ * - Automatic fallback to Gemini Direct -> Tesseract OCR + Groq AI
  * - Indian & International Healthcare/Clinical, IT, Front Desk, Finance, and Sales resumes
  */
 export async function parseResumeWithTrainedAI(
@@ -357,12 +455,9 @@ export async function parseResumeWithTrainedAI(
   const geminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
   const mimeType = getMimeTypeForResume(filename);
 
-  // 1. Try Gemini 2.5 Flash native multimodal parsing directly on PDF / Image buffer
-  if (geminiKey && geminiKey.length > 10 && mimeType && buffer.length <= 18 * 1024 * 1024) {
-    try {
-      const currentMonthYear = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-      const systemPrompt = buildResumeSystemPrompt(currentMonthYear);
-      const userPrompt = `Inspect this resume file (${filename}) carefully and return ONLY valid JSON matching the exact schema:
+  const currentMonthYear = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const systemPrompt = buildResumeSystemPrompt(currentMonthYear);
+  const userPrompt = `Inspect this resume file (${filename}) carefully and return ONLY valid JSON matching the exact schema:
 {
   "name": "",
   "email": "",
@@ -385,6 +480,20 @@ export async function parseResumeWithTrainedAI(
   "expectedSalary": number or null,
   "notes": "2-sentence HR Short Profile Summary"
 }`;
+
+  // 1. Try OpenRouter Vision (prepaid, google/gemini-2.5-flash)
+  const openRouterOut = await callOpenRouterVisionParser([{ buffer, filename }], systemPrompt, userPrompt);
+  if (openRouterOut) {
+    return {
+      rawText: openRouterOut.extracted.notes || '',
+      engine: openRouterOut.engine,
+      extracted: openRouterOut.extracted
+    };
+  }
+
+  // 2. Fallback: Gemini Direct multimodal parsing
+  if (geminiKey && geminiKey.length > 10 && mimeType && buffer.length <= 18 * 1024 * 1024) {
+    try {
 
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
       const resp = await fetch(url, {
@@ -487,7 +596,43 @@ export async function parseMultipleResumePagesWithTrainedAI(
     }
   }
 
-  // Send all pages together in one single Gemini Vision request so Page 1 + Page 2 merge into 1 profile
+  // 1. Try OpenRouter Vision on all pages combined
+  const currentMonthYearMulti = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const systemPromptMulti = buildResumeSystemPrompt(currentMonthYearMulti);
+  const userPromptMulti = `These ${pages.length} images/files are ALL pages of ONE single candidate's resume (in order). Combine the information across ALL pages into one complete profile and return ONLY valid JSON matching the exact schema:
+{
+  "name": "",
+  "email": "",
+  "phone": "",
+  "dob": "YYYY-MM-DD or empty string",
+  "city": "",
+  "address": "",
+  "positionApplied": "",
+  "department": "",
+  "qualification": "",
+  "license": "",
+  "workHistory": [
+    { "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
+  ],
+  "experienceYears": number or null,
+  "employer": "",
+  "skills": [],
+  "noticePeriod": "",
+  "currentSalary": number or null,
+  "expectedSalary": number or null,
+  "notes": "2-sentence HR Short Profile Summary"
+}`;
+
+  const openRouterMultiOut = await callOpenRouterVisionParser(pages, systemPromptMulti, userPromptMulti);
+  if (openRouterMultiOut) {
+    return {
+      rawText: openRouterMultiOut.extracted.notes || '',
+      engine: openRouterMultiOut.engine,
+      extracted: openRouterMultiOut.extracted
+    };
+  }
+
+  // 2. Fallback: Send all pages together in one single Gemini Direct Vision request
   if (geminiKey && geminiKey.length > 10 && validParts.length === pages.length && totalBytes <= 18 * 1024 * 1024) {
     try {
       const currentMonthYear = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
