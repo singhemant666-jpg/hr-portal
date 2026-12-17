@@ -295,6 +295,38 @@ function computeExperienceYearsFromHistory(workHistory: any): number | null {
   return Math.round((totalMonths / 12) * 10) / 10;
 }
 
+function extractRecentCompanies(workHistory: any, fallbackEmployer: string): string {
+  const seen = new Set<string>();
+  const companies: string[] = [];
+
+  const addCompany = (raw: string) => {
+    const cleaned = String(raw || '').trim().replace(/\s+/g, ' ');
+    if (!cleaned || cleaned.length < 2) return;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    companies.push(cleaned);
+  };
+
+  if (Array.isArray(workHistory)) {
+    for (const job of workHistory) {
+      if (job && typeof job === 'object' && job.company) {
+        addCompany(String(job.company));
+        if (companies.length >= 3) break;
+      }
+    }
+  }
+
+  if (companies.length < 3 && fallbackEmployer) {
+    for (const part of String(fallbackEmployer).split(/[;,|•]+/)) {
+      addCompany(part);
+      if (companies.length >= 3) break;
+    }
+  }
+
+  return companies.slice(0, 3).join(', ');
+}
+
 function mapParsedJsonToProfile(parsed: any, fallback: ParsedResumeProfile): ParsedResumeProfile {
   const pos = typeof parsed.positionApplied === 'string' && parsed.positionApplied.trim()
     ? parsed.positionApplied.trim()
@@ -326,7 +358,7 @@ function mapParsedJsonToProfile(parsed: any, fallback: ParsedResumeProfile): Par
     qualification: typeof parsed.qualification === 'string' ? parsed.qualification.trim() : '',
     license: typeof parsed.license === 'string' ? parsed.license.trim() : '',
     experienceYears: computedExp !== null ? computedExp : llmExp,
-    employer: typeof parsed.employer === 'string' ? parsed.employer.trim() : '',
+    employer: extractRecentCompanies(parsed.workHistory, typeof parsed.employer === 'string' ? parsed.employer.trim() : ''),
     skills: Array.isArray(parsed.skills) ? parsed.skills.map((s: any) => String(s).trim()).filter(Boolean) : [],
     noticePeriod: normalizeNoticePeriod(typeof parsed.noticePeriod === 'string' ? parsed.noticePeriod : ''),
     currentSalary: parsed.currentSalary !== null && parsed.currentSalary !== undefined && !isNaN(Number(parsed.currentSalary)) && Number(parsed.currentSalary) > 0
@@ -470,10 +502,10 @@ export async function parseResumeWithTrainedAI(
   "qualification": "",
   "license": "",
   "workHistory": [
-    { "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
+    { "company": "company/hospital/clinic name", "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
   ],
   "experienceYears": number or null,
-  "employer": "",
+  "employer": "up to last 3 companies/hospitals worked at (most recent first, comma-separated)",
   "skills": [],
   "noticePeriod": "",
   "currentSalary": number or null,
@@ -612,10 +644,10 @@ export async function parseMultipleResumePagesWithTrainedAI(
   "qualification": "",
   "license": "",
   "workHistory": [
-    { "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
+    { "company": "company/hospital/clinic name", "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
   ],
   "experienceYears": number or null,
-  "employer": "",
+  "employer": "up to last 3 companies/hospitals worked at (most recent first, comma-separated)",
   "skills": [],
   "noticePeriod": "",
   "currentSalary": number or null,
@@ -650,10 +682,10 @@ export async function parseMultipleResumePagesWithTrainedAI(
   "qualification": "",
   "license": "",
   "workHistory": [
-    { "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
+    { "company": "company/hospital/clinic name", "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
   ],
   "experienceYears": number or null,
-  "employer": "",
+  "employer": "up to last 3 companies/hospitals worked at (most recent first, comma-separated)",
   "skills": [],
   "noticePeriod": "",
   "currentSalary": number or null,
@@ -854,10 +886,10 @@ Output: {"name":"Shashi Kumari","email":"rajputsrajsi@gamil.com","phone":"932560
   "qualification": "",
   "license": "",
   "workHistory": [
-    { "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
+    { "company": "company/hospital/clinic name", "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
   ],
   "experienceYears": number or null,
-  "employer": "",
+  "employer": "up to last 3 companies/hospitals worked at (most recent first, comma-separated)",
   "skills": [],
   "noticePeriod": "",
   "currentSalary": number or null,

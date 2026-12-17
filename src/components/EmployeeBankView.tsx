@@ -101,10 +101,20 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
   const [formResumeUrl, setFormResumeUrl] = useState<string | undefined>(undefined);
   const [isParsingSingleResume, setIsParsingSingleResume] = useState(false);
 
+  const modalRoleOptions = useMemo(() => {
+    const hidden = new Set([
+      'Treating Physiotherapist',
+      'Senior Treating Physiotherapist',
+      'Consulting Doctor',
+      'Senior Consulting Doctor',
+      'Clinical Director'
+    ]);
+    return ['Doctor (BPT)', 'Doctor (MPT)', 'Doctor (BPT & MPT)', ...mpcRoles.filter(r => !hidden.has(r))];
+  }, []);
+
   const getDepartmentForRole = (roleName: string): string => {
     const r = (roleName || '').toLowerCase();
-    if (r.includes('physio') || r.includes('pilates') || r.includes('wellness')) return 'Physiotherapy & Rehabilitation';
-    if (r.includes('doctor') || r.includes('clinical director')) return 'Clinical Medicine & Pain Management';
+    if (r.includes('physio') || r.includes('pilates') || r.includes('wellness') || r.includes('bpt') || r.includes('mpt') || r.includes('doctor')) return 'Physiotherapy & Rehabilitation';
     if (r.includes('front desk') || r.includes('reception')) return 'Front Desk & Patient Relations';
     if (r.includes('account') || r.includes('finance')) return 'Finance & Accounts';
     if (r.includes('sales') || r.includes('marketing')) return 'Sales & Marketing';
@@ -126,7 +136,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
   const [formName, setFormName] = useState('');
   const [formPhone, setFormPhone] = useState('');
   const [formEmail, setFormEmail] = useState('');
-  const [formPosition, setFormPosition] = useState('Treating Physiotherapist');
+  const [formPosition, setFormPosition] = useState('Doctor (BPT)');
   const [formCustomPosition, setFormCustomPosition] = useState('');
   const [formDepartment, setFormDepartment] = useState('Physiotherapy & Rehabilitation');
   const [formRecordType, setFormRecordType] = useState<string>('External Database');
@@ -184,6 +194,40 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
     if (hasMpt) return 'MPT';
     if (hasBpt) return 'BPT';
     return null;
+  };
+
+  const getRecentCompanies = (r: EmployeeBankRecord): string[] => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const add = (raw: string) => {
+      const cleaned = raw.trim().replace(/^[•\-\s]+|[.,;\s]+$/g, '');
+      if (!cleaned || cleaned.length < 3) return;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(cleaned);
+    };
+
+    if (r.previousCompany) {
+      String(r.previousCompany).split(/[;,|•]+/).forEach(p => add(p));
+    }
+
+    // Also pick up additional hospitals/companies mentioned in profile summary notes for older 1-company records
+    if (list.length < 3 && r.notes) {
+      const phraseMatch = r.notes.match(/(?:including|worked at|previously at|across|experience at)\s+([^.]+)/i);
+      if (phraseMatch && phraseMatch[1]) {
+        const candidates = phraseMatch[1].split(/,\s*|\s+and\s+/i);
+        for (const c of candidates) {
+          const trimmed = c.trim();
+          if (trimmed.length >= 3 && trimmed.length <= 60 && !/^(?:multiple|reputed|several|various|other|clinical|hospital|home care)/i.test(trimmed)) {
+            add(trimmed);
+            if (list.length >= 3) break;
+          }
+        }
+      }
+    }
+
+    return list.slice(0, 3);
   };
 
   const getDisplayRoleLabel = (r: EmployeeBankRecord): string => {
@@ -520,6 +564,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
     setFormName('');
     setFormPhone('');
     setFormEmail('');
+    setFormPosition('Doctor (BPT)');
     setFormCustomPosition('');
     setFormPreviousCompany('');
     setFormDateOfJoining('');
@@ -542,8 +587,15 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
     setFormName(rec.name || '');
     setFormPhone(rec.phone || '');
     setFormEmail(rec.email || '');
-    const isStandardRole = mpcRoles.includes(rec.position as any);
-    if (isStandardRole) {
+    const deg = getDoctorDegreeLabel(rec);
+    const isClinicalRec = /physio|physical\s*therap|doctor|rehab|bpt|mpt/i.test(`${rec.position || ''} ${rec.department || ''}`);
+    if (deg) {
+      setFormPosition(`Doctor (${deg})`);
+      setFormCustomPosition('');
+    } else if (isClinicalRec) {
+      setFormPosition('Doctor (BPT)');
+      setFormCustomPosition('');
+    } else if (modalRoleOptions.includes(rec.position)) {
       setFormPosition(rec.position);
       setFormCustomPosition('');
     } else {
@@ -1327,6 +1379,11 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                       <td style={{ padding: '12px 14px' }}>
                         <div style={{ fontWeight: 500, color: 'var(--cds-primary)', fontSize: '13px' }}>{getDisplayRoleLabel(r)}</div>
                         <div style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>{r.department}</div>
+                        {getRecentCompanies(r).length > 0 && (
+                          <div style={{ fontSize: '11px', color: 'var(--cds-ink)', marginTop: '2px' }}>
+                            {getRecentCompanies(r).join(' • ')}
+                          </div>
+                        )}
                       </td>
                       <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
                         <div style={{ fontWeight: 600, fontSize: '13px' }}>{r.yearsOfExperience || 0} yrs</div>
@@ -1432,15 +1489,30 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                         <div style={{ fontSize: '14px', color: 'var(--cds-primary)', fontWeight: 500, marginTop: '2px' }}>
                           {getDisplayRoleLabel(r)}
                         </div>
-                        <div style={{ fontSize: '12px', color: 'var(--cds-ink-muted)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <div style={{ fontSize: '12px', color: 'var(--cds-ink-muted)', marginTop: '2px' }}>
                           <span>{r.department}</span>
-                          {r.previousCompany && (
-                            <>
-                              <span>•</span>
-                              <span style={{ color: 'var(--cds-ink)', fontWeight: 500 }}>{r.previousCompany}</span>
-                            </>
-                          )}
                         </div>
+                        {getRecentCompanies(r).length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '6px' }}>
+                            {getRecentCompanies(r).map((comp, idx) => (
+                              <span
+                                key={`${r.id}-comp-${idx}`}
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: 500,
+                                  color: 'var(--cds-ink)',
+                                  backgroundColor: '#F4F6F9',
+                                  border: '1px solid #E2E8F0',
+                                  padding: '2px 7px',
+                                  borderRadius: '4px'
+                                }}
+                                title={`Company ${idx + 1}`}
+                              >
+                                {comp}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       {/* Rehire Badge */}
@@ -1850,7 +1922,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                     }}
                     className="form-select"
                   >
-                    {mpcRoles.map(r => (
+                    {modalRoleOptions.map(r => (
                       <option key={r} value={r}>{r}</option>
                     ))}
                   </select>
