@@ -199,17 +199,28 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
   const getRecentCompanies = (r: EmployeeBankRecord): string[] => {
     const seen = new Set<string>();
     const list: string[] = [];
+    const noiseTokens = new Set([
+      'mumbai', 'pune', 'thane', 'navi mumbai', 'india', 'maharashtra',
+      'andheri', 'bandra', 'panvel', 'kamothe', 'virar', 'nalasopara',
+      'aesthetic machines', 'clinical care', 'rehabilitation'
+    ]);
     const add = (raw: string) => {
       const cleaned = raw.trim().replace(/^[•\-\s]+|[.,;\s]+$/g, '');
       if (!cleaned || cleaned.length < 3) return;
       const key = cleaned.toLowerCase();
-      if (seen.has(key)) return;
+      if (noiseTokens.has(key) || seen.has(key)) return;
       seen.add(key);
       list.push(cleaned);
     };
 
     if (r.previousCompany) {
-      String(r.previousCompany).split(/[;,|•]+/).forEach(p => add(p));
+      const raw = String(r.previousCompany).trim();
+      // Prefer explicit bullet/pipe/semicolon separators so "Hair Plus Minus, Pune" is not split into a city!
+      if (/[•;|]/.test(raw)) {
+        raw.split(/[•;|]+/).forEach(p => add(p));
+      } else {
+        add(raw);
+      }
     }
 
     // Also pick up additional hospitals/companies mentioned in profile summary notes for older 1-company records
@@ -1398,13 +1409,23 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                         {shortSummary}
                       </td>
                       <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
-                        {resumeHref ? (
-                          <a href={resumeHref} target="_blank" rel="noopener noreferrer" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-primary)', textDecoration: 'none' }}>
-                            View CV
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                          {resumeHref ? (
+                            <a href={resumeHref} target="_blank" rel="noopener noreferrer" style={{ fontSize: '12px', fontWeight: 600, color: 'var(--cds-primary)', textDecoration: 'none' }}>
+                              View CV
+                            </a>
+                          ) : (
+                            <span style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>—</span>
+                          )}
+                          <a
+                            href={`/api/employee-bank/${r.id}/extracted-pdf`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ fontSize: '11px', fontWeight: 600, color: '#0E6027', textDecoration: 'none' }}
+                          >
+                            Full Info PDF
                           </a>
-                        ) : (
-                          <span style={{ fontSize: '11px', color: 'var(--cds-ink-muted)' }}>—</span>
-                        )}
+                        </div>
                       </td>
                       <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
                         <span className={`badge ${r.rehireEligible === 'Recommended' ? 'badge-blue' :
@@ -1569,9 +1590,9 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                       )}
                     </div>
 
-                    {/* Resume Download / View Button if available */}
-                    {resumeHref && (
-                      <div style={{ margin: '10px 0' }}>
+                    {/* Resume Download / View & Full Extracted Info PDF */}
+                    <div style={{ margin: '10px 0', display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                      {resumeHref && (
                         <a
                           href={resumeHref}
                           target="_blank"
@@ -1593,8 +1614,30 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
                           <FileText size={14} />
                           <span>View / Download Resume {r.resumeFileSize ? `(${r.resumeFileSize})` : ''}</span>
                         </a>
-                      </div>
-                    )}
+                      )}
+                      <a
+                        href={`/api/employee-bank/${r.id}/extracted-pdf`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          color: '#0E6027',
+                          backgroundColor: '#DEFBE6',
+                          border: '1px solid #A7F0BA',
+                          padding: '6px 12px',
+                          borderRadius: 'var(--rounded-md)',
+                          textDecoration: 'none'
+                        }}
+                        title="Open structured A4 PDF with every single detail from the resume"
+                      >
+                        <Download size={14} />
+                        <span>Full Info PDF</span>
+                      </a>
+                    </div>
 
                     {/* AI Match Banner & Short Profile Summary */}
                     {(aiMatch || r.notes) && (

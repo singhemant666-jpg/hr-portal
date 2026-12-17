@@ -10,6 +10,7 @@ import { isImageFile, mergeImagePagesIntoSingleResume } from '../utils/mergeResu
 import { findDuplicateEmployeeBankRecord } from '../utils/employeeDuplicateCheck';
 import { recordResumeCorrections, getAILearningStats } from '../utils/aiLearningMemory';
 import { extractTextFromBuffer } from '../utils/resumeExtractor';
+import { generateExtractedResumePdf } from '../utils/resumePdfGenerator';
 
 const router = express.Router();
 
@@ -106,6 +107,47 @@ router.get('/', authenticate, (req, res) => {
 // GET /api/employee-bank/ai-memory - Inspect self-learned AI resume rules & HR correction lessons
 router.get('/ai-memory', authenticate, (_req, res) => {
   res.json(getAILearningStats());
+});
+
+// GET /api/employee-bank/:id/extracted-pdf - Full structured A4 PDF containing EVERY point from the resume
+router.get('/:id/extracted-pdf', async (req, res) => {
+  try {
+    const id = req.params.id as string;
+    const item = db.employeeBank.find(r => r.id === id);
+    if (!item) return res.status(404).json({ error: 'Record not found in employee bank' });
+
+    const safeFileName = `eb-extracted-${id.replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`;
+    const pdfPath = path.join(uploadDir, safeFileName);
+    const forceRefresh = req.query.refresh === '1';
+
+    if (!fs.existsSync(pdfPath) || forceRefresh) {
+      let fullDetails: any = undefined;
+      if (item.resumeUrl) {
+        const origFile = path.join(uploadDir, path.basename(item.resumeUrl));
+        if (fs.existsSync(origFile)) {
+          try {
+            const { extracted } = await parseResumeWithTrainedAI(fs.readFileSync(origFile), path.basename(origFile));
+            fullDetails = extracted.fullDetails;
+            // Self-heal previousCompany if AI extracted cleaner up-to-3 companies
+            if (extracted.employer && extracted.employer !== item.previousCompany) {
+              db.updateEmployeeBankRecord(item.id, { previousCompany: extracted.employer });
+            }
+          } catch (parseErr: any) {
+            console.warn(`[Extracted PDF] Full re-parse notice for ${id}:`, parseErr?.message);
+          }
+        }
+      }
+      await generateExtractedResumePdf(item, fullDetails, pdfPath);
+    }
+
+    const downloadName = `${(item.name || id).replace(/[^a-zA-Z0-9_-]+/g, '_')}_Full_Profile.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${downloadName}"`);
+    return res.sendFile(pdfPath);
+  } catch (err: any) {
+    console.error('[Extracted PDF] Error:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to generate extracted profile PDF' });
+  }
 });
 
 // GET /api/employee-bank/:id
@@ -622,6 +664,14 @@ router.post('/upload-multipage-resume', authenticate, bulkResumeUpload.array('re
     };
 
     db.addEmployeeBankRecord(record);
+
+    // Pre-generate full extracted A4 PDF containing every detail from the resume
+    try {
+      const pdfFile = `eb-extracted-${record.id.replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`;
+      await generateExtractedResumePdf(record, extracted.fullDetails, path.join(uploadDir, pdfFile));
+    } catch (pdfErr: any) {
+      console.warn('[Multi-Page Extracted PDF] Notice:', pdfErr?.message);
+    }
 
     db.logAudit({
       userId: req.user?.id || 'USR-CURRENT',

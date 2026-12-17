@@ -1,5 +1,6 @@
 import { extractTextFromBuffer } from './resumeExtractor';
 import { buildLearnedPromptBlock, applyLearnedCorrections } from './aiLearningMemory';
+import type { FullResumeDetails } from './resumePdfGenerator';
 
 export interface ParsedResumeProfile {
   name: string;
@@ -19,6 +20,7 @@ export interface ParsedResumeProfile {
   currentSalary: number | '';
   expectedSalary: number | '';
   notes: string;
+  fullDetails?: FullResumeDetails;
 }
 
 export function inferDepartmentFromRole(role: string): string {
@@ -318,13 +320,14 @@ function extractRecentCompanies(workHistory: any, fallbackEmployer: string): str
   }
 
   if (companies.length < 3 && fallbackEmployer) {
-    for (const part of String(fallbackEmployer).split(/[;,|•]+/)) {
+    // Only split on bullet/pipe/semicolon (not comma, because company names often include ", Mumbai" or ", Pune")
+    for (const part of String(fallbackEmployer).split(/[;|•]+/)) {
       addCompany(part);
       if (companies.length >= 3) break;
     }
   }
 
-  return companies.slice(0, 3).join(', ');
+  return companies.slice(0, 3).join(' • ');
 }
 
 function mapParsedJsonToProfile(parsed: any, fallback: ParsedResumeProfile): ParsedResumeProfile {
@@ -367,7 +370,8 @@ function mapParsedJsonToProfile(parsed: any, fallback: ParsedResumeProfile): Par
     expectedSalary: parsed.expectedSalary !== null && parsed.expectedSalary !== undefined && !isNaN(Number(parsed.expectedSalary)) && Number(parsed.expectedSalary) > 0
       ? Number(parsed.expectedSalary)
       : '',
-    notes: typeof parsed.notes === 'string' ? parsed.notes.trim() : ''
+    notes: typeof parsed.notes === 'string' ? parsed.notes.trim() : '',
+    fullDetails: parsed.fullDetails && typeof parsed.fullDetails === 'object' ? parsed.fullDetails : undefined
   };
 }
 
@@ -510,7 +514,20 @@ export async function parseResumeWithTrainedAI(
   "noticePeriod": "",
   "currentSalary": number or null,
   "expectedSalary": number or null,
-  "notes": "2-sentence HR Short Profile Summary"
+  "notes": "2-sentence HR Short Profile Summary",
+  "fullDetails": {
+    "objective": "verbatim career objective/summary",
+    "personalDetails": { "dob": "", "address": "", "gender": "", "maritalStatus": "" },
+    "education": [{ "degree": "", "institution": "", "year": "", "score": "" }],
+    "experience": [{ "company": "", "role": "", "start": "", "end": "", "duration": "", "bullets": ["every bullet point"] }],
+    "internships": [{ "organization": "", "role": "", "duration": "", "bullets": ["every bullet point"] }],
+    "skillsCategories": [{ "category": "category name", "items": ["skill 1", "skill 2"] }],
+    "achievements": ["every award/rank"],
+    "certifications": ["every certification/workshop"],
+    "researchProjects": ["dissertation/research details"],
+    "languages": ["English", "Hindi"],
+    "handwrittenNotes": ["any handwritten notes written on physical resume margins"]
+  }
 }`;
 
   // 1. Try OpenRouter Vision (prepaid, google/gemini-2.5-flash)
@@ -652,7 +669,20 @@ export async function parseMultipleResumePagesWithTrainedAI(
   "noticePeriod": "",
   "currentSalary": number or null,
   "expectedSalary": number or null,
-  "notes": "2-sentence HR Short Profile Summary"
+  "notes": "2-sentence HR Short Profile Summary",
+  "fullDetails": {
+    "objective": "verbatim career objective/summary",
+    "personalDetails": { "dob": "", "address": "", "gender": "", "maritalStatus": "" },
+    "education": [{ "degree": "", "institution": "", "year": "", "score": "" }],
+    "experience": [{ "company": "", "role": "", "start": "", "end": "", "duration": "", "bullets": ["every bullet point"] }],
+    "internships": [{ "organization": "", "role": "", "duration": "", "bullets": ["every bullet point"] }],
+    "skillsCategories": [{ "category": "category name", "items": ["skill 1", "skill 2"] }],
+    "achievements": ["every award/rank"],
+    "certifications": ["every certification/workshop"],
+    "researchProjects": ["dissertation/research details"],
+    "languages": ["English", "Hindi"],
+    "handwrittenNotes": ["any handwritten notes written on physical resume margins"]
+  }
 }`;
 
   const openRouterMultiOut = await callOpenRouterVisionParser(pages, systemPromptMulti, userPromptMulti);
@@ -690,7 +720,20 @@ export async function parseMultipleResumePagesWithTrainedAI(
   "noticePeriod": "",
   "currentSalary": number or null,
   "expectedSalary": number or null,
-  "notes": "2-sentence HR Short Profile Summary"
+  "notes": "2-sentence HR Short Profile Summary",
+  "fullDetails": {
+    "objective": "verbatim career objective/summary",
+    "personalDetails": { "dob": "", "address": "", "gender": "", "maritalStatus": "" },
+    "education": [{ "degree": "", "institution": "", "year": "", "score": "" }],
+    "experience": [{ "company": "", "role": "", "start": "", "end": "", "duration": "", "bullets": ["every bullet point"] }],
+    "internships": [{ "organization": "", "role": "", "duration": "", "bullets": ["every bullet point"] }],
+    "skillsCategories": [{ "category": "category name", "items": ["skill 1", "skill 2"] }],
+    "achievements": ["every award/rank"],
+    "certifications": ["every certification/workshop"],
+    "researchProjects": ["dissertation/research details"],
+    "languages": ["English", "Hindi"],
+    "handwrittenNotes": ["any handwritten notes written on physical resume margins"]
+  }
 }`;
 
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
@@ -894,7 +937,20 @@ Output: {"name":"Shashi Kumari","email":"rajputsrajsi@gamil.com","phone":"932560
   "noticePeriod": "",
   "currentSalary": number or null,
   "expectedSalary": number or null,
-  "notes": "2-sentence HR Short Profile Summary"
+  "notes": "2-sentence HR Short Profile Summary",
+  "fullDetails": {
+    "objective": "verbatim career objective/summary",
+    "personalDetails": { "dob": "", "address": "", "gender": "", "maritalStatus": "" },
+    "education": [{ "degree": "", "institution": "", "year": "", "score": "" }],
+    "experience": [{ "company": "", "role": "", "start": "", "end": "", "duration": "", "bullets": ["every bullet point"] }],
+    "internships": [{ "organization": "", "role": "", "duration": "", "bullets": ["every bullet point"] }],
+    "skillsCategories": [{ "category": "category name", "items": ["skill 1", "skill 2"] }],
+    "achievements": ["every award/rank"],
+    "certifications": ["every certification/workshop"],
+    "researchProjects": ["dissertation/research details"],
+    "languages": ["English", "Hindi"],
+    "handwrittenNotes": ["any handwritten notes written on physical resume margins"]
+  }
 }
 
 RESUME TEXT:
