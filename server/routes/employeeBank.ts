@@ -5,10 +5,10 @@ import fs from 'fs';
 import { db } from '../data/db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { EmployeeBankRecord } from '../../src/types';
-import { parseResumeWithTrainedAI, parseResumeTextWithTrainedAI, parseMultipleResumePagesWithTrainedAI } from '../utils/aiResumeProfileParser';
+import { parseResumeWithTrainedAI, parseResumeTextWithTrainedAI, parseMultipleResumePagesWithTrainedAI, inferDepartmentFromRole } from '../utils/aiResumeProfileParser';
 import { isImageFile, mergeImagePagesIntoSingleResume } from '../utils/mergeResumePages';
 import { findDuplicateEmployeeBankRecord } from '../utils/employeeDuplicateCheck';
-import { recordResumeCorrections, getAILearningStats } from '../utils/aiLearningMemory';
+import { recordResumeCorrections, getAILearningStats, selfAuditAndAutoFix } from '../utils/aiLearningMemory';
 import { extractTextFromBuffer } from '../utils/resumeExtractor';
 import { generateExtractedResumePdf } from '../utils/resumePdfGenerator';
 
@@ -107,6 +107,49 @@ router.get('/', authenticate, (req, res) => {
 // GET /api/employee-bank/ai-memory - Inspect self-learned AI resume rules & HR correction lessons
 router.get('/ai-memory', authenticate, (_req, res) => {
   res.json(getAILearningStats());
+});
+
+// POST /api/employee-bank/ai-self-train - Automatically audit all records, fix mistakes, and train AI memory
+router.post('/ai-self-train', authenticate, (_req, res) => {
+  let updatedRecords = 0;
+  let totalAutoFixes = 0;
+  const fixedDetails: Array<{ id: string; name: string; fixes: Array<{ field: string; from: string; to: string }> }> = [];
+
+  for (const rec of db.employeeBank) {
+    const { fixed, autoFixes } = selfAuditAndAutoFix(
+      {
+        name: rec.name,
+        email: rec.email,
+        phone: rec.phone,
+        position: rec.position,
+        department: rec.department,
+        previousCompany: rec.previousCompany || '',
+        yearsOfExperience: rec.yearsOfExperience ?? 0,
+        notes: rec.notes
+      },
+      inferDepartmentFromRole
+    );
+
+    if (autoFixes.length > 0) {
+      db.updateEmployeeBankRecord(rec.id, {
+        email: fixed.email,
+        department: fixed.department,
+        previousCompany: fixed.previousCompany || undefined
+      });
+      updatedRecords++;
+      totalAutoFixes += autoFixes.length;
+      fixedDetails.push({ id: rec.id, name: rec.name, fixes: autoFixes });
+    }
+  }
+
+  res.json({
+    success: true,
+    scanned: db.employeeBank.length,
+    updatedRecords,
+    totalAutoFixes,
+    fixedDetails: fixedDetails.slice(0, 30),
+    learningStats: getAILearningStats()
+  });
 });
 
 // GET /api/employee-bank/:id/extracted-pdf - Full structured A4 PDF containing EVERY point from the resume

@@ -18,6 +18,7 @@ export interface AILearningMemory {
   roleDepartmentRules: Record<string, string>;
   corrections: ResumeCorrectionLesson[];
   generalLessons: string[];
+  autoFixCount?: number;
 }
 
 const MEMORY_FILE_PATH = path.resolve(process.cwd(), 'server', 'data', 'aiResumeMemory.json');
@@ -213,10 +214,112 @@ export function getAILearningStats() {
   return {
     version: mem.version,
     updatedAt: mem.updatedAt,
+    autoFixCount: mem.autoFixCount || 0,
     totalCorrections: mem.corrections.length,
     totalRoleDepartmentRules: Object.keys(mem.roleDepartmentRules).length,
     roleDepartmentRules: mem.roleDepartmentRules,
     generalLessons: mem.generalLessons,
     recentCorrections: mem.corrections.slice(0, 15)
   };
+}
+
+const CITY_NOISE = new Set([
+  'mumbai', 'pune', 'thane', 'navi mumbai', 'india', 'maharashtra',
+  'andheri', 'bandra', 'panvel', 'kamothe', 'virar', 'nalasopara',
+  'kandivali', 'malad', 'borivali', 'dadar', 'kurla', 'vashi',
+  'aesthetic machines', 'clinical care', 'rehabilitation'
+]);
+
+/**
+ * Autonomous self-audit & auto-repair:
+ * Checks a parsed or stored profile for common AI mistakes, fixes them deterministically,
+ * returns remaining critical issues (if a 2nd AI pass is needed), and records self-training lessons.
+ */
+export function selfAuditAndAutoFix(profile: {
+  name: string;
+  email: string;
+  phone: string;
+  position: string;
+  department: string;
+  previousCompany: string;
+  yearsOfExperience: number | '';
+  notes?: string;
+}, inferDeptFn: (role: string) => string): {
+  fixed: typeof profile;
+  autoFixes: Array<{ field: string; from: string; to: string }>;
+  criticalIssues: string[];
+} {
+  const fixed = { ...profile };
+  const autoFixes: Array<{ field: string; from: string; to: string }> = [];
+  const criticalIssues: string[] = [];
+
+  // 1. Auto-fix spaces/typos inside email (e.g. "devashree sorte6@gmail.com")
+  if (fixed.email && /\s/.test(fixed.email)) {
+    const cleanedEmail = fixed.email.replace(/\s+/g, '');
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+      autoFixes.push({ field: 'email', from: fixed.email, to: cleanedEmail });
+      fixed.email = cleanedEmail;
+    }
+  }
+
+  // 2. Check suspect / section-header / missing candidate name
+  const nameTrim = (fixed.name || '').trim();
+  const isBadName =
+    !nameTrim ||
+    nameTrim.length < 3 ||
+    /\d{3,}|@|summary|curriculum|resume|objective|experience|skills|page\s+\d|profile/i.test(nameTrim);
+  if (isBadName) {
+    criticalIssues.push(`Candidate name "${nameTrim || '(empty)'}" looks missing or is a section heading`);
+  }
+
+  // 3. Auto-clean previousCompany: remove bare city/skill noise tokens & fix delimiter
+  if (fixed.previousCompany) {
+    const parts = fixed.previousCompany
+      .split(/[•;|]+/)
+      .map(s => s.trim())
+      .filter(s => s.length >= 3 && !CITY_NOISE.has(s.toLowerCase()));
+    const cleanedCompany = Array.from(new Set(parts)).slice(0, 3).join(' • ');
+    if (cleanedCompany !== fixed.previousCompany && cleanedCompany.length > 0) {
+      autoFixes.push({ field: 'previousCompany', from: fixed.previousCompany, to: cleanedCompany });
+      fixed.previousCompany = cleanedCompany;
+    }
+  } else if (Number(fixed.yearsOfExperience) > 0.3) {
+    criticalIssues.push('Experience > 0.3 yrs but previousCompany is empty');
+  }
+
+  // 4. Auto-fix department mismatch against learned rules & inferDepartmentFromRole
+  const mem = loadAILearningMemory();
+  const posKey = (fixed.position || '').trim().toLowerCase();
+  const expectedDept = mem.roleDepartmentRules[posKey] || inferDeptFn(fixed.position);
+  if (expectedDept && fixed.department !== expectedDept) {
+    autoFixes.push({ field: 'department', from: fixed.department || '(empty)', to: expectedDept });
+    fixed.department = expectedDept;
+  }
+
+  // 5. Check suspicious short phone
+  const phoneDigits = (fixed.phone || '').replace(/\D/g, '');
+  if (!fixed.phone || (phoneDigits.length > 0 && phoneDigits.length < 10)) {
+    criticalIssues.push(`Phone number "${fixed.phone || '(empty)'}" is missing or shorter than 10 digits`);
+  }
+
+  // Record autonomous fixes into persistent AI learning memory
+  if (autoFixes.length > 0) {
+    mem.autoFixCount = (mem.autoFixCount || 0) + autoFixes.length;
+    const now = new Date().toISOString();
+    for (const fx of autoFixes) {
+      mem.corrections.unshift({
+        id: `AUTO-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        timestamp: now,
+        field: fx.field,
+        wrongValue: fx.from,
+        correctedValue: fx.to,
+        contextRole: fixed.position,
+        contextDepartment: fixed.department
+      });
+    }
+    if (mem.corrections.length > 60) mem.corrections = mem.corrections.slice(0, 60);
+    saveAILearningMemory(mem);
+  }
+
+  return { fixed, autoFixes, criticalIssues };
 }

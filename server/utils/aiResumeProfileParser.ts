@@ -1,5 +1,5 @@
 import { extractTextFromBuffer } from './resumeExtractor';
-import { buildLearnedPromptBlock, applyLearnedCorrections } from './aiLearningMemory';
+import { buildLearnedPromptBlock, applyLearnedCorrections, selfAuditAndAutoFix } from './aiLearningMemory';
 import type { FullResumeDetails } from './resumePdfGenerator';
 
 export interface ParsedResumeProfile {
@@ -349,19 +349,33 @@ function mapParsedJsonToProfile(parsed: any, fallback: ParsedResumeProfile): Par
     department: dept
   });
 
+  const audit = selfAuditAndAutoFix(
+    {
+      name: learned.name,
+      email: typeof parsed.email === 'string' && parsed.email.trim() ? parsed.email.trim() : fallback.email,
+      phone: typeof parsed.phone === 'string' && parsed.phone.trim() ? parsed.phone.trim() : fallback.phone,
+      position: learned.positionApplied,
+      department: learned.department,
+      previousCompany: extractRecentCompanies(parsed.workHistory, typeof parsed.employer === 'string' ? parsed.employer.trim() : ''),
+      yearsOfExperience: computedExp !== null ? computedExp : llmExp,
+      notes: typeof parsed.notes === 'string' ? parsed.notes.trim() : ''
+    },
+    inferDepartmentFromRole
+  );
+
   return {
-    name: learned.name,
-    email: typeof parsed.email === 'string' && parsed.email.trim() ? parsed.email.trim() : fallback.email,
-    phone: typeof parsed.phone === 'string' && parsed.phone.trim() ? parsed.phone.trim() : fallback.phone,
+    name: audit.fixed.name,
+    email: audit.fixed.email,
+    phone: audit.fixed.phone,
     dob: normalizeDob(typeof parsed.dob === 'string' && parsed.dob.trim() ? parsed.dob : fallback.dob),
     city: typeof parsed.city === 'string' ? parsed.city.trim() : '',
     address: typeof parsed.address === 'string' ? parsed.address.trim() : '',
-    positionApplied: learned.positionApplied,
-    department: learned.department,
+    positionApplied: audit.fixed.position,
+    department: audit.fixed.department,
     qualification: typeof parsed.qualification === 'string' ? parsed.qualification.trim() : '',
     license: typeof parsed.license === 'string' ? parsed.license.trim() : '',
-    experienceYears: computedExp !== null ? computedExp : llmExp,
-    employer: extractRecentCompanies(parsed.workHistory, typeof parsed.employer === 'string' ? parsed.employer.trim() : ''),
+    experienceYears: audit.fixed.yearsOfExperience,
+    employer: audit.fixed.previousCompany,
     skills: Array.isArray(parsed.skills) ? parsed.skills.map((s: any) => String(s).trim()).filter(Boolean) : [],
     noticePeriod: normalizeNoticePeriod(typeof parsed.noticePeriod === 'string' ? parsed.noticePeriod : ''),
     currentSalary: parsed.currentSalary !== null && parsed.currentSalary !== undefined && !isNaN(Number(parsed.currentSalary)) && Number(parsed.currentSalary) > 0
@@ -473,6 +487,59 @@ async function callOpenRouterVisionParser(
   return null;
 }
 
+async function applySelfCorrectionPass(
+  pages: Array<{ buffer: Buffer; filename: string }>,
+  initial: { engine: string; extracted: ParsedResumeProfile },
+  systemPrompt: string
+): Promise<{ engine: string; extracted: ParsedResumeProfile }> {
+  const { criticalIssues } = selfAuditAndAutoFix(
+    {
+      name: initial.extracted.name,
+      email: initial.extracted.email,
+      phone: initial.extracted.phone,
+      position: initial.extracted.positionApplied,
+      department: initial.extracted.department,
+      previousCompany: initial.extracted.employer,
+      yearsOfExperience: initial.extracted.experienceYears,
+      notes: initial.extracted.notes
+    },
+    inferDepartmentFromRole
+  );
+
+  if (criticalIssues.length === 0) return initial;
+
+  const repairPrompt = `SELF-CORRECTION AUDIT: Your first extraction had these potential mistakes:
+${criticalIssues.map(c => `- ${c}`).join('\n')}
+
+Re-inspect the resume carefully and fix ONLY those mistakes. Return ONLY valid JSON with:
+{
+  "name": "actual candidate full name from header (never a section title)",
+  "phone": "primary 10-digit mobile number if visible",
+  "email": "exact email without spaces",
+  "employer": "up to last 3 companies/hospitals worked at",
+  "workHistory": [{ "company": "", "start": "", "end": "", "durationText": "" }]
+}`;
+
+  const repaired = await callOpenRouterVisionParser(pages, systemPrompt, repairPrompt);
+  if (!repaired) return initial;
+
+  const merged: ParsedResumeProfile = {
+    ...initial.extracted,
+    name: repaired.extracted.name || initial.extracted.name,
+    phone: repaired.extracted.phone && repaired.extracted.phone.replace(/\D/g, '').length >= 10
+      ? repaired.extracted.phone
+      : initial.extracted.phone,
+    email: repaired.extracted.email || initial.extracted.email,
+    employer: repaired.extracted.employer || initial.extracted.employer
+  };
+
+  console.log(`[Self-Train Auto-Fix] Corrected ${criticalIssues.length} issue(s) on ${pages[0]?.filename}`);
+  return {
+    engine: `${initial.engine} (Self-Corrected)`,
+    extracted: merged
+  };
+}
+
 /**
  * Web-trained multi-format AI resume parser supporting:
  * - OpenRouter Vision (google/gemini-2.5-flash) primary for PDFs & phone photos
@@ -530,13 +597,14 @@ export async function parseResumeWithTrainedAI(
   }
 }`;
 
-  // 1. Try OpenRouter Vision (prepaid, google/gemini-2.5-flash)
+  // 1. Try OpenRouter Vision (prepaid, google/gemini-3.7-flash) + autonomous self-correction pass
   const openRouterOut = await callOpenRouterVisionParser([{ buffer, filename }], systemPrompt, userPrompt);
   if (openRouterOut) {
+    const finalOut = await applySelfCorrectionPass([{ buffer, filename }], openRouterOut, systemPrompt);
     return {
-      rawText: openRouterOut.extracted.notes || '',
-      engine: openRouterOut.engine,
-      extracted: openRouterOut.extracted
+      rawText: finalOut.extracted.notes || '',
+      engine: finalOut.engine,
+      extracted: finalOut.extracted
     };
   }
 
@@ -687,10 +755,11 @@ export async function parseMultipleResumePagesWithTrainedAI(
 
   const openRouterMultiOut = await callOpenRouterVisionParser(pages, systemPromptMulti, userPromptMulti);
   if (openRouterMultiOut) {
+    const finalMultiOut = await applySelfCorrectionPass(pages, openRouterMultiOut, systemPromptMulti);
     return {
-      rawText: openRouterMultiOut.extracted.notes || '',
-      engine: openRouterMultiOut.engine,
-      extracted: openRouterMultiOut.extracted
+      rawText: finalMultiOut.extracted.notes || '',
+      engine: finalMultiOut.engine,
+      extracted: finalMultiOut.extracted
     };
   }
 
