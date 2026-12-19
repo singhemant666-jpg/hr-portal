@@ -193,7 +193,7 @@ export function applyLearnedCorrections(profile: {
 
   // Block known bad section-header names
   let cleanName = (profile.name || '').trim();
-  if (/^(?:professional\s+summary|career\s+objective|curriculum\s+vitae|resume|core\s+skills|work\s+experience|personal\s+details)\b/i.test(cleanName)) {
+  if (/^(?:professional\s+summary|personal\s+information|personal\s+details|career\s+objective|vision\s*&?\s*objective|curriculum\s+vitae|resume|core\s+skills|work\s+experience|educational\s+qualification|areas\s+of\s+interest|the\s+essentials|declaration)\b/i.test(cleanName)) {
     cleanName = '';
   }
 
@@ -262,12 +262,21 @@ export function selfAuditAndAutoFix(profile: {
     }
   }
 
-  // 2. Check suspect / section-header / missing candidate name
-  const nameTrim = (fixed.name || '').trim();
+  // 2. Auto-clean leading "Name:" prefixes & trailing dots, and check suspect / missing / binary-corrupted candidate name
+  let nameTrim = (fixed.name || '').trim();
+  const strippedLabelName = nameTrim
+    .replace(/^(?:resume\s+|full\s+|candidate\s+|applicant\s+)?name\s*[:\-–]+\s*/i, '')
+    .replace(/[.,;:\-]+$/g, '')
+    .trim();
+  if (strippedLabelName && strippedLabelName !== nameTrim) {
+    autoFixes.push({ field: 'name', from: nameTrim, to: strippedLabelName });
+    fixed.name = strippedLabelName;
+    nameTrim = strippedLabelName;
+  }
   const isBadName =
     !nameTrim ||
     nameTrim.length < 3 ||
-    /\d{3,}|@|summary|curriculum|resume|objective|experience|skills|page\s+\d|profile/i.test(nameTrim);
+    /\uFFFD|\d{3,}|@|summary|curriculum|resume|objective|experience|skills|page\s+\d|profile|personal\s+information|personal\s+details|educational\s+qualification|declaration/i.test(nameTrim);
   if (isBadName) {
     criticalIssues.push(`Candidate name "${nameTrim || '(empty)'}" looks missing or is a section heading`);
   }

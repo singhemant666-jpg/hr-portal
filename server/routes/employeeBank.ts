@@ -109,13 +109,56 @@ router.get('/ai-memory', authenticate, (_req, res) => {
   res.json(getAILearningStats());
 });
 
-// POST /api/employee-bank/ai-self-train - Automatically audit all records, fix mistakes, and train AI memory
-router.post('/ai-self-train', authenticate, (_req, res) => {
+// POST /api/employee-bank/ai-self-train - Automatically audit all records, fix mistakes, re-parse corrupted Word/PDF cards, and train AI memory
+router.post('/ai-self-train', authenticate, async (_req, res) => {
   let updatedRecords = 0;
   let totalAutoFixes = 0;
   const fixedDetails: Array<{ id: string; name: string; fixes: Array<{ field: string; from: string; to: string }> }> = [];
 
   for (const rec of db.employeeBank) {
+    // 1. Auto-heal records whose previous parse had binary corruption, raw-text summary dump, or section-heading name
+    const hasCorruptOrBadName =
+      /\uFFFD/.test(rec.name || '') ||
+      /\uFFFD/.test(rec.notes || '') ||
+      /^(?:resume\s+)?name\s*[:\-]/i.test((rec.notes || '').trim()) ||
+      /^(?:personal\s+information|personal\s+details|professional\s+summary|curriculum\s+vitae|resume|objective|declaration)\b/i.test((rec.name || '').trim());
+
+    if (hasCorruptOrBadName && rec.resumeUrl) {
+      const origPath = path.join(uploadDir, path.basename(rec.resumeUrl));
+      if (fs.existsSync(origPath)) {
+        try {
+          const { extracted } = await parseResumeWithTrainedAI(fs.readFileSync(origPath), path.basename(origPath));
+          if (extracted.name && !/\uFFFD/.test(extracted.name)) {
+            const patch: Partial<EmployeeBankRecord> = {
+              name: extracted.name,
+              phone: extracted.phone || rec.phone,
+              email: extracted.email || rec.email,
+              position: extracted.positionApplied || rec.position,
+              department: extracted.department || rec.department,
+              clinicBranch: extracted.city || rec.clinicBranch,
+              yearsOfExperience: extracted.experienceYears !== '' ? Number(extracted.experienceYears) : rec.yearsOfExperience,
+              previousCompany: extracted.employer || rec.previousCompany,
+              skills: extracted.skills.length > 0 ? extracted.skills : rec.skills,
+              notes: extracted.notes || rec.notes
+            };
+            db.updateEmployeeBankRecord(rec.id, patch);
+            const pdfFile = `eb-extracted-${rec.id.replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`;
+            await generateExtractedResumePdf({ ...rec, ...patch, name: extracted.name }, extracted.fullDetails, path.join(uploadDir, pdfFile));
+            updatedRecords++;
+            totalAutoFixes++;
+            fixedDetails.push({
+              id: rec.id,
+              name: extracted.name,
+              fixes: [{ field: 'full-reparse', from: rec.name, to: extracted.name }]
+            });
+            continue;
+          }
+        } catch (reparseErr: any) {
+          console.warn(`[AI Self-Train Re-Parse] Failed for ${rec.id}:`, reparseErr?.message);
+        }
+      }
+    }
+
     const { fixed, autoFixes } = selfAuditAndAutoFix(
       {
         name: rec.name,
@@ -132,6 +175,7 @@ router.post('/ai-self-train', authenticate, (_req, res) => {
 
     if (autoFixes.length > 0) {
       db.updateEmployeeBankRecord(rec.id, {
+        name: fixed.name,
         email: fixed.email,
         department: fixed.department,
         previousCompany: fixed.previousCompany || undefined
@@ -497,6 +541,79 @@ router.post('/bulk-upload-resumes', authenticate, bulkResumeUpload.array('resume
     const now = new Date().toISOString();
     const year = new Date().getFullYear();
 
+    const preSkippedDuplicates: Array<{ name: string; fileName?: string; matchedId: string; reason: string }> = [];
+    const checkPoolPre: EmployeeBankRecord[] = [...db.employeeBank];
+
+    // Zero-cost pre-LLM duplicate check: skip identical files or matching phone/email BEFORE spending LLM tokens!
+    const filesToParse: Express.Multer.File[] = [];
+    for (const file of files) {
+      const fileSize = `${(file.size / (1024 * 1024)).toFixed(2)} MB`;
+      const exactFileMatch = checkPoolPre.find(
+        r => r.resumeFileName && r.resumeFileName === file.originalname && r.resumeFileSize === fileSize
+      );
+      if (exactFileMatch) {
+        preSkippedDuplicates.push({
+          name: exactFileMatch.name,
+          fileName: file.originalname,
+          matchedId: exactFileMatch.id,
+          reason: `exact file (${file.originalname})`
+        });
+        try { fs.unlinkSync(file.path); } catch { /* ignore */ }
+        continue;
+      }
+
+      // For digital text documents (.doc, .docx, .txt, text-based .pdf), check phone/email locally with zero LLM cost
+      const ext = path.extname(file.originalname).toLowerCase();
+      if (ext === '.doc' || ext === '.docx' || ext === '.txt' || ext === '.pdf') {
+        try {
+          let localText = '';
+          const buf = fs.readFileSync(file.path);
+          if (ext === '.pdf') {
+            // Fast digital-only text check (skip OCR here so pure image PDFs still go straight to Vision)
+            const mod = require('pdf-parse');
+            if (mod && typeof mod.PDFParse === 'function') {
+              const inst = new mod.PDFParse({ data: buf });
+              try {
+                const r = await inst.getText();
+                localText = (r?.text || '').replace(/--\s*\d+\s*of\s*\d+\s*--/gi, '').trim();
+              } finally {
+                if (typeof inst.destroy === 'function') await inst.destroy().catch(() => {});
+              }
+            }
+          } else {
+            const doc = await extractTextFromBuffer(buf, file.originalname);
+            localText = (doc?.text || '').trim();
+          }
+
+          if (localText.length >= 40) {
+            const emailM = localText.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+            const phoneM = localText.match(/(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)?\d{3,5}[\s-]?\d{4,5}/);
+            const preDup = findDuplicateEmployeeBankRecord(
+              {
+                email: emailM ? emailM[0].trim() : '',
+                phone: phoneM ? phoneM[0].trim() : ''
+              },
+              checkPoolPre
+            );
+            if (preDup) {
+              preSkippedDuplicates.push({
+                name: preDup.existing.name,
+                fileName: file.originalname,
+                matchedId: preDup.existing.id,
+                reason: `pre-scan ${preDup.reason} (LLM skipped)`
+              });
+              try { fs.unlinkSync(file.path); } catch { /* ignore */ }
+              continue;
+            }
+          }
+        } catch {
+          // If quick pre-scan fails, continue normally to AI extraction
+        }
+      }
+
+      filesToParse.push(file);
+    }
+
     const extractOne = async (file: Express.Multer.File, idx: number): Promise<{ record: EmployeeBankRecord; rawText: string }> => {
       const fileUrl = `/uploads/${file.filename}`;
       const fileSize = `${(file.size / (1024 * 1024)).toFixed(2)} MB`;
@@ -532,11 +649,11 @@ router.post('/bulk-upload-resumes', authenticate, bulkResumeUpload.array('resume
       };
     };
 
-    // Process in small concurrent batches so Groq rate limits & CPU stay happy
+    // Process in small concurrent batches so rate limits & CPU stay happy
     const extractedItems: { record: EmployeeBankRecord; rawText: string }[] = [];
     const concurrency = 4;
-    for (let i = 0; i < files.length; i += concurrency) {
-      const batch = files.slice(i, i + concurrency);
+    for (let i = 0; i < filesToParse.length; i += concurrency) {
+      const batch = filesToParse.slice(i, i + concurrency);
       const batchOut = await Promise.all(batch.map((f, bIdx) => extractOne(f, i + bIdx)));
       extractedItems.push(...batchOut);
     }
@@ -577,7 +694,7 @@ router.post('/bulk-upload-resumes', authenticate, bulkResumeUpload.array('resume
 
     // Filter out duplicates matching existing DB records or earlier files in the same batch
     const uniqueResults: EmployeeBankRecord[] = [];
-    const skippedDuplicates: Array<{ name: string; fileName?: string; matchedId: string; reason: string }> = [];
+    const skippedDuplicates: Array<{ name: string; fileName?: string; matchedId: string; reason: string }> = [...preSkippedDuplicates];
     const checkPool: EmployeeBankRecord[] = [...db.employeeBank];
 
     for (const candidateRec of results) {

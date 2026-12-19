@@ -65,6 +65,10 @@ function inferRoleFallback(textLower: string): string {
 
 function normalizeNameSpacing(rawName: string): string {
   let trimmed = (rawName || '').trim();
+  // Strip leading label prefixes like "Name:", "Full Name:", "Candidate Name:", "Resume Name:"
+  trimmed = trimmed.replace(/^(?:resume\s+|full\s+|candidate\s+|applicant\s+)?name\s*[:\-–]+\s*/i, '').trim();
+  // Strip trailing punctuation like "." or ","
+  trimmed = trimmed.replace(/[.,;:\-]+$/g, '').trim();
   // Collapse spaced-out OCR headers like "T H E O   B A I L E Y"
   if (/^(?:[A-Za-z]\s+){3,}[A-Za-z]/.test(trimmed)) {
     trimmed = trimmed
@@ -914,78 +918,15 @@ export async function parseResumeTextWithTrainedAI(
   };
 
   let engineUsed = 'MPC Multi-Format Resume Parser';
+  const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
+  const openRouterModel = process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-3.7-flash';
   const groqKey = process.env.GROQ_API_KEY?.trim();
   const groqModel = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
 
-  if (groqKey && groqKey.length > 10 && rawText.length > 25) {
-    try {
-      const currentMonthYear = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-      const systemPrompt = `You are a highly trained HR Resume Extraction AI for My Pain Clinic Global (MPC), Mumbai.
-You have been trained on real-world Indian and international resume templates across healthcare, clinical, IT/software, operations, front office, finance, and sales/marketing domains.
-Today's date is ${currentMonthYear}.
-
-FORMATS YOU MUST HANDLE ACCURATELY:
-1. Indian Clinical / Physiotherapy Resumes:
-   - Headers often include degree suffixes like "Dr. Priya Patel, M.P.T." -> extract name as "Dr. Priya Patel" and qualification as "M.P.T.".
-   - Look for registrations: IAP / MIAP (e.g. "IAP Registration No: L-44210"), OTPT, State Therapy Council, MMC, NMC, BLS/ACLS.
-   - Recognize modalities & techniques: Maitland, Mulligan, McKenzie, Cyriax, NDT, Dry Needling, Cupping Therapy, Kinesio Taping, IFT, TENS, US, SWD, VAS/NPRS outcomes, ACL/TKA/THA rehab.
-   - Freshers with only a 6-month Compulsory Rotating Internship (Ortho, ICU, Neuro, Cardio) -> experienceYears = 0.5 (or 0 if student still studying).
-2. Indian Non-Clinical / Hybrid Resumes:
-   - Hybrid titles like "Front Desk Executive cum Accounts & Admin Assistant" -> match closest primary role or keep exact title.
-   - Often list Notice Period, Current CTC, Expected CTC right under Summary (e.g., "Notice Period: 1 Month" -> "30 days", "Current CTC: ₹3.6 LPA" -> 30000, "Expected CTC: ₹4.8 LPA" -> 40000; if "Negotiable", leave null).
-   - Often have a "PERSONAL DETAILS" block at the bottom with "Date of Birth: DD/MM/YYYY" (convert to YYYY-MM-DD) and "Permanent Address".
-3. Accurate Work Experience Calculation (CRITICAL):
-   - Today's date is ${currentMonthYear}. Treat "Present", "Till Date", "TILL DATE", "Currently working", "Current" as ${currentMonthYear}.
-   - Calculate "experienceYears" strictly from PROFESSIONAL EXPERIENCE / WORK HISTORY date ranges (merge overlapping ranges so concurrent jobs or overlapping internships are NOT double-counted; divide total unique months by 12, rounded to 1 decimal) OR from an explicitly stated total work experience in the Summary/Profile.
-   - Recognize fractional durations written in months: e.g. "10 months" -> 0.8, "6 months" -> 0.5, "4 months" -> 0.3, "8 months" -> 0.7. Sum multiple short stints (e.g. three 6-month roles -> 1.5 years). Exclude short non-work classroom trainings if listed separately.
-   - NEVER count EDUCATION / COLLEGE / SCHOOL date ranges (e.g. "B.E. 2020 - 2023", "BSc.IT 2023 - 2026", "T.Y.B.Com 2019") as work experience!
-   - If a candidate is a fresher with only a 2-month internship, return 0.2. If no work history and no stated experience exist, return 0.
-4. Dual Contacts, Degrees & Name Normalization:
-   - Strip trailing credentials in commas or parentheses from name (e.g. "Dr. ARYAN SHETTY (PT)" -> "Dr. Aryan Shetty", "Rafat Zehra Naqvi (PT)" -> "Rafat Zehra Naqvi").
-   - When dual numbers exist ("Call: 9325603406" and "whatsapp: 8446426733"), always put the primary "Call:" mobile number in "phone".
-   - Recognize Indian degrees: BPTh, BPT, MPT, B.E., B.Sc, BSc.IT, B.M.S., B.Com Honors, T.Y.B.Com, M.Com, ECCED, HSC, SSC.
-   - Normalize "Personal Details" / "Profile" DOB tables with DD/MM/YYYY or DD-MM-YYYY ("DOB:- 20/11/1993" -> "1993-11-20").
-   - Preserve exact emails verbatim (even uncommon spellings) and never invent missing emails, phones, or employers.
-5. Noisy / Scanned / Two-Column Canva PDFs:
-   - Normalize spaced-out OCR names like "T H E O  B A I L E Y" -> "Theo Bailey".
-   - Extract ONLY facts present in the resume.
-
-CATALOG ROLES:
-[Treating Physiotherapist, Senior Treating Physiotherapist, Consulting Doctor, Senior Consulting Doctor, Clinical Director, Floor Manager, Front Desk Executive, Sales Executive, Marketing Manager, Accountant, Wellness Therapist, Pilates Instructor, Full Stack Developer]
-
-DEPARTMENTS:
-[Physiotherapy & Rehabilitation, Clinical Medicine & Pain Management, Front Desk & Patient Relations, Finance & Accounts, Sales & Marketing, IT & Software, Clinic Operations & Administration]
-
-FEW-SHOT TRAINING EXAMPLES:
-Example 1 (Indian Experienced MPT Physiotherapist):
-Input: "Dr. Rohan Sharma, BPT, MPT (Orthopaedics)\nMumbai | +91 98201 55443 | rohan.sharma@physio.in | IAP Reg No: L-31892\nSUMMARY: 5+ years managing 18 daily OPD orthopedic & post-ACL patients.\nEXPERIENCE: Senior Physiotherapist, Qi Spine Clinic (2022 - Present); Physiotherapist, Nanavati Hospital (2020 - 2022)\nCERTIFICATIONS: Maitland Mobilization, Dry Needling, Kinesiotaping, BLS"
-Output: {"name":"Dr. Rohan Sharma","email":"rohan.sharma@physio.in","phone":"+91 98201 55443","dob":"","city":"Mumbai","address":"","positionApplied":"Senior Treating Physiotherapist","department":"Physiotherapy & Rehabilitation","qualification":"MPT (Orthopaedics), BPT","license":"IAP Reg No: L-31892","experienceYears":6,"employer":"Qi Spine Clinic","skills":["Maitland Mobilization","Dry Needling","Kinesiotaping","Post-ACL Rehabilitation","BLS"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"Senior Physiotherapist (MPT Orthopaedics, IAP registered) with 6 years of clinical experience at Qi Spine Clinic and Nanavati Hospital managing high-volume OPD caseloads. Certified in Maitland mobilization, dry needling, kinesiotaping, and BLS."}
-
-Example 2 (Indian BPT Fresher with Rotating Internship):
-Input: "Aarti Nair | Pune | 9765432109 | aarti.nair@gmail.com\nEDUCATION: Bachelor of Physiotherapy (BPT), MUHS Nashik (2025)\nCLINICAL INTERNSHIP: 6 Months Compulsory Rotating Internship at Sassoon General Hospital (Ortho, Neuro, ICU, Cardio)\nSKILLS: Electrotherapy (IFT, TENS, US), Gait Training, Patient Assessment"
-Output: {"name":"Aarti Nair","email":"aarti.nair@gmail.com","phone":"9765432109","dob":"","city":"Pune","address":"","positionApplied":"Treating Physiotherapist","department":"Physiotherapy & Rehabilitation","qualification":"BPT (MUHS Nashik)","license":"","experienceYears":0.5,"employer":"Sassoon General Hospital (Internship)","skills":["Electrotherapy (IFT, TENS, US)","Gait Training","Patient Assessment","Orthopedic & Neuro Rehab"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"BPT graduate (MUHS Nashik) with 6 months of compulsory rotating clinical internship across Orthopedics, Neurology, ICU, and Cardiopulmonary departments at Sassoon General Hospital. Skilled in electrotherapy modalities, gait training, and patient assessment."}
-
-Example 3 (Indian Hybrid Front Desk + Accounts + Admin with CTC & Personal Details):
-Input: "POOJA KULKARNI | Thane, Maharashtra | +91 9819223344 | pooja.k@mail.com\nNotice Period: 1 Month | Current CTC: ₹3.6 LPA | Expected CTC: ₹4.8 LPA\nEXPERIENCE: Front Desk Executive cum Accounts Assistant, Wellness Diagnostics (2022 - Present)\nSKILLS: Visitor Management, Tally Prime, GST Invoicing, Appointment Scheduling, Zoho CRM\nEDUCATION: B.Com, Mumbai University\nPERSONAL DETAILS: Date of Birth: 14/08/1998 | Permanent Address: Flat 302, Vasant Vihar, Thane West"
-Output: {"name":"Pooja Kulkarni","email":"pooja.k@mail.com","phone":"+91 9819223344","dob":"1998-08-14","city":"Thane","address":"Flat 302, Vasant Vihar, Thane West","positionApplied":"Front Desk Executive","department":"Front Desk & Patient Relations","qualification":"B.Com","license":"","experienceYears":4,"employer":"Wellness Diagnostics","skills":["Visitor Management","Tally Prime","GST Invoicing","Appointment Scheduling","Zoho CRM"],"noticePeriod":"30 days","currentSalary":30000,"expectedSalary":40000,"notes":"Front Desk Executive & Accounts Assistant (B.Com) with 4 years of clinic operations experience at Wellness Diagnostics. Proficient in patient scheduling, visitor management, Tally Prime, GST invoicing, and Zoho CRM."}
-
-Example 4 (Scanned International Clinical Resume):
-Input: "Dr. Rachel Greenwald | rachel.greenwald@example.com | Minneapolis, MN | Physical Therapist | DPT, OCS | 6+ years outpatient experience | Senior Physical Therapist at Twin Cities Sports & Orthopedic Rehabilitation (2022-Present)"
-Output: {"name":"Dr. Rachel Greenwald","email":"rachel.greenwald@example.com","phone":"","dob":"","city":"Minneapolis","address":"","positionApplied":"Senior Treating Physiotherapist","department":"Physiotherapy & Rehabilitation","qualification":"Doctor of Physical Therapy (DPT)","license":"","experienceYears":6,"employer":"Twin Cities Sports & Orthopedic Rehabilitation","skills":["Orthopedic Rehabilitation","Manual Therapy","Sports Injury Rehab"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"Licensed DPT & Orthopedic Clinical Specialist with 6+ years of outpatient sports and orthopedic rehabilitation experience. Skilled in manual therapy, post-operative protocols, and evidence-based care."}
-
-Example 5 (Multi-Job Indian Front Desk / Diagnostic Resume with Overlapping Role):
-Input: "KARINA BAROT | Nalasopara West 401203 | 7385680598 | barotakarina@gmail.com | DOB: 28-05-1998\nEXPERIENCE: Aura Jewels Pvt Ltd (Jan 2026 - Present); VCare Imaging & Diagnostic Centre (Apr 2022 - Nov 2025); Dange Diagnostic Center (2016 - 2021); Siddhi Imaging Center (8 months, 2017)\nEDUCATION: B.Com, Viva College (2020-2021)"
-Output: {"name":"Karina Barot","email":"barotakarina@gmail.com","phone":"7385680598","dob":"1998-05-28","city":"Nalasopara West","address":"Nalasopara West 401203","positionApplied":"Front Desk Executive","department":"Front Desk & Patient Relations","qualification":"B.Com","license":"","experienceYears":9.5,"employer":"Aura Jewels Pvt Ltd","skills":["Front Desk Operations","Appointment Scheduling","Patient Records Management","Billing Inquiries"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"Front Desk Executive & Diagnostic Centre coordinator (B.Com) with ~9.5 years of non-overlapping experience across diagnostic centers and Aura Jewels. Skilled in patient flow, scheduling, medical records, and billing inquiries."}
-
-Example 6 (Indian Full Stack Developer with Non-Overlapping Gap & Overlapping Internship):
-Input: "Sohan Khedekar | Mumbai | +91 7045878466 | khedekarsohan10@gmail.com\nPROFILE: Full Stack Developer with 2+ years experience.\nEXPERIENCE: Being Sevak Pvt. Ltd. (May 2026 - Present); Maventra Pvt. Ltd. (Dec 2024 - July 2025); Vervali Systems (Dec 2023 - Dec 2024; Intern Oct 2023 - Dec 2024)\nEDUCATION: B.E. IT (2020-2023)\nSKILLS: Flutter, MERN Stack, React.js, Next.js, Node.js, AWS (EC2, S3), SQL"
-Output: {"name":"Sohan Khedekar","email":"khedekarsohan10@gmail.com","phone":"+91 7045878466","dob":"","city":"Mumbai","address":"","positionApplied":"Senior Full Stack Developer","department":"IT & Software","qualification":"B.E. in Information Technology","license":"","experienceYears":2.5,"employer":"Being Sevak Pvt. Ltd.","skills":["Flutter","MERN Stack","React.js","Next.js","Node.js","AWS (EC2, S3)","SQL"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"Full Stack Developer (B.E. IT) with 2.5 years of experience building web apps, REST APIs, and Flutter mobile apps at Being Sevak, Maventra, and Vervali Systems. Skilled in MERN/Next.js, AWS, and SQL."}
-
-Example 7 (Short Image Resume with Dual Call/WhatsApp & Month Duration):
-Input: "SHASHI KUMARI\nEXPERIENCE: Tele Caller Executive in Call to Connect company for 10 months at Virar.\nEDUCATION: Bachelor of Science (2018-2022)\nPROFILE: DOB:- 20/11/1993 | Language speak:- Hindi\nCONTACT: Call:- 9325603406 | whatsapp:- 8446426733 | Mail:- rajputsrajsi@gamil.com | Address:- Mira road East, Maharashtra-401107"
-Output: {"name":"Shashi Kumari","email":"rajputsrajsi@gamil.com","phone":"9325603406","dob":"1993-11-20","city":"Mira Road East","address":"Mira road East, Maharashtra-401107","positionApplied":"Sales Executive","department":"Sales & Marketing","qualification":"B.Sc","license":"","experienceYears":0.8,"employer":"Call to Connect","skills":["Telecalling","Customer Handling","Basics in Computer","Hindi Communication"],"noticePeriod":"","currentSalary":null,"expectedSalary":null,"notes":"Tele Caller Executive (B.Sc) with 10 months of experience at Call to Connect (Virar). Familiar with basic computer operations and fluent in Hindi for client calling."}`;
-
-      const userPrompt = `Extract the structured profile from this resume (${filename}) and return ONLY valid JSON matching the exact schema:
+  if (rawText.length > 25) {
+    const currentMonthYear = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    const systemPrompt = buildResumeSystemPrompt(currentMonthYear);
+    const userPrompt = `Extract the structured profile from this resume (${filename}) and return ONLY valid JSON matching the exact schema:
 {
   "name": "",
   "email": "",
@@ -1001,7 +942,7 @@ Output: {"name":"Shashi Kumari","email":"rajputsrajsi@gamil.com","phone":"932560
     { "company": "company/hospital/clinic name", "start": "exact start date e.g. Aug 2024 or 01/06/2021 or 2016", "end": "exact end date or Present/Till Date", "durationText": "verbatim duration e.g. 10 months" }
   ],
   "experienceYears": number or null,
-  "employer": "up to last 3 companies/hospitals worked at (most recent first, comma-separated)",
+  "employer": "up to last 3 companies/hospitals worked at (most recent first)",
   "skills": [],
   "noticePeriod": "",
   "currentSalary": number or null,
@@ -1018,43 +959,83 @@ Output: {"name":"Shashi Kumari","email":"rajputsrajsi@gamil.com","phone":"932560
     "certifications": ["every certification/workshop"],
     "researchProjects": ["dissertation/research details"],
     "languages": ["English", "Hindi"],
-    "handwrittenNotes": ["any handwritten notes written on physical resume margins"]
+    "handwrittenNotes": []
   }
 }
 
 RESUME TEXT:
 """
-${rawText.slice(0, 12000)}
+${rawText.slice(0, 14000)}
 """`;
 
-      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${groqKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          model: groqModel,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt }
-          ],
-          temperature: 0.1,
-          response_format: { type: 'json_object' }
-        })
-      });
-
-      if (resp.ok) {
-        const data: any = await resp.json();
-        const content = data?.choices?.[0]?.message?.content;
-        if (content) {
-          const parsed = JSON.parse(content);
-          extracted = mapParsedJsonToProfile(parsed, extracted);
-          engineUsed = `Groq AI (${groqModel})`;
+    // 1. Try OpenRouter first for .doc / .docx / text resumes (avoids Groq 429 limits on bulk uploads)
+    if (openRouterKey && openRouterKey.length > 10) {
+      try {
+        const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${openRouterKey}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': 'http://localhost:4000',
+            'X-Title': 'MPC Global HR Portal'
+          },
+          body: JSON.stringify({
+            model: openRouterModel,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt }
+            ],
+            temperature: 0.1,
+            response_format: { type: 'json_object' }
+          })
+        });
+        if (resp.ok) {
+          const data: any = await resp.json();
+          const rawContent = data?.choices?.[0]?.message?.content;
+          if (rawContent) {
+            const cleaned = String(rawContent).replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+            const parsed = JSON.parse(cleaned);
+            extracted = mapParsedJsonToProfile(parsed, extracted);
+            engineUsed = `OpenRouter (${openRouterModel})`;
+          }
         }
+      } catch (err: any) {
+        console.warn('[Trained Text Parser] OpenRouter error, falling back to Groq:', err?.message);
       }
-    } catch (err: any) {
-      console.warn('[Trained Resume Parser] Groq error, using fallback:', err?.message);
+    }
+
+    // 2. Fallback to Groq if OpenRouter wasn't used or failed
+    if (engineUsed === 'MPC Multi-Format Resume Parser' && groqKey && groqKey.length > 10) {
+      try {
+        const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${groqKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: groqModel,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt }
+            ],
+            temperature: 0.1,
+            response_format: { type: 'json_object' }
+          })
+        });
+
+        if (resp.ok) {
+          const data: any = await resp.json();
+          const content = data?.choices?.[0]?.message?.content;
+          if (content) {
+            const parsed = JSON.parse(content);
+            extracted = mapParsedJsonToProfile(parsed, extracted);
+            engineUsed = `Groq AI (${groqModel})`;
+          }
+        }
+      } catch (err: any) {
+        console.warn('[Trained Resume Parser] Groq error, using fallback:', err?.message);
+      }
     }
   }
 
@@ -1062,7 +1043,7 @@ ${rawText.slice(0, 12000)}
     const firstLine = rawText
       .split('\n')
       .map(l => l.trim())
-      .find(l => l.length >= 3 && l.length <= 55 && !/@|\d{5}|resume|curriculum|page\s+\d/i.test(l));
+      .find(l => l.length >= 3 && l.length <= 55 && !/\uFFFD|@|\d{5}|resume|curriculum|page\s+\d|personal\s+information|personal\s+details|objective|summary/i.test(l));
     extracted.name = firstLine ? normalizeNameSpacing(firstLine) : fallbackName;
   }
 

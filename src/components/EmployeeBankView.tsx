@@ -90,6 +90,13 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
   const [csvFileName, setCsvFileName] = useState('');
   const [isBulkImporting, setIsBulkImporting] = useState(false);
   const [isBulkResumesUploading, setIsBulkResumesUploading] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{
+    total: number;
+    processed: number;
+    imported: number;
+    skipped: number;
+    currentFile: string;
+  } | null>(null);
   const bulkResumeInputRef = useRef<HTMLInputElement | null>(null);
   const phoneCameraInputRef = useRef<HTMLInputElement | null>(null);
   const phoneGalleryInputRef = useRef<HTMLInputElement | null>(null);
@@ -445,22 +452,58 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
     }
   };
 
-  // Bulk Multi-Resume Upload (AI extracts profiles + short summaries)
+  // Bulk Multi-Resume Upload (chunked for live X/Total progress bar + zero-cost duplicate skipping)
   const handleBulkResumesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
     setIsBulkResumesUploading(true);
-    setSyncStatus(`Uploading & AI-extracting ${files.length} resume(s)...`);
+    let totalImported = 0;
+    let totalSkipped = 0;
+    const chunkSize = 2;
+
+    setBulkProgress({
+      total: files.length,
+      processed: 0,
+      imported: 0,
+      skipped: 0,
+      currentFile: files[0]?.name || ''
+    });
+
     try {
-      const res = await api.bulkUploadEmployeeBankResumes(files, 'External Database');
-      setSyncStatus(`Successfully imported ${res.importedCount} employee resume(s) with AI short summaries.`);
+      for (let i = 0; i < files.length; i += chunkSize) {
+        const chunk = files.slice(i, i + chunkSize);
+        setBulkProgress({
+          total: files.length,
+          processed: i,
+          imported: totalImported,
+          skipped: totalSkipped,
+          currentFile: chunk.map(f => f.name).join(', ')
+        });
+
+        const res: any = await api.bulkUploadEmployeeBankResumes(chunk, 'External Database');
+        totalImported += Number(res?.importedCount || 0);
+        totalSkipped += Number(res?.skippedCount || 0);
+
+        setBulkProgress({
+          total: files.length,
+          processed: Math.min(files.length, i + chunk.length),
+          imported: totalImported,
+          skipped: totalSkipped,
+          currentFile: chunk[chunk.length - 1]?.name || ''
+        });
+      }
+
+      setSyncStatus(
+        `Bulk upload finished: ${totalImported} resume(s) imported${totalSkipped > 0 ? `, ${totalSkipped} duplicate(s) skipped (saved AI cost)` : ''}.`
+      );
       onRefresh();
     } catch (err: any) {
       alert('Bulk resume upload error: ' + (err?.message || 'Failed'));
-      setSyncStatus(null);
+      if (totalImported > 0) onRefresh();
     } finally {
       setIsBulkResumesUploading(false);
+      setTimeout(() => setBulkProgress(null), 1800);
       if (bulkResumeInputRef.current) bulkResumeInputRef.current.value = '';
     }
   };
@@ -897,7 +940,7 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
             title="Select up to 50 PDF/DOCX/Photo resumes at once; AI will auto-extract profiles & short summaries"
           >
             {isBulkResumesUploading ? <Loader2 size={15} className="animate-spin" /> : <UploadCloud size={15} />}
-            <span>{isBulkResumesUploading ? 'Extracting Resumes...' : 'Bulk Upload Resumes (AI)'}</span>
+            <span>{isBulkResumesUploading && bulkProgress ? `Extracting ${bulkProgress.processed}/${bulkProgress.total}...` : isBulkResumesUploading ? 'Extracting Resumes...' : 'Bulk Upload Resumes (AI)'}</span>
           </button>
 
           <button
@@ -929,6 +972,48 @@ export const EmployeeBankView: React.FC<EmployeeBankViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Live Bulk Resume Extraction Progress Bar */}
+      {bulkProgress && (
+        <div
+          className="carbon-card"
+          style={{
+            padding: '16px 20px',
+            backgroundColor: '#F4F8FF',
+            border: '1px solid #B3D4FF'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: 650, color: '#0043CE' }}>
+              <Loader2 size={16} className="animate-spin" />
+              <span>
+                Extracting Resumes: {bulkProgress.processed} / {bulkProgress.total} ({Math.round((bulkProgress.processed / Math.max(1, bulkProgress.total)) * 100)}%)
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: '12px', fontSize: '12px', fontWeight: 600 }}>
+              <span style={{ color: '#0E6027' }}>Imported: {bulkProgress.imported}</span>
+              <span style={{ color: '#9F1853' }}>Duplicates Skipped (₹0 AI Cost): {bulkProgress.skipped}</span>
+            </div>
+          </div>
+
+          <div style={{ width: '100%', height: '10px', backgroundColor: '#D0E2FF', borderRadius: '999px', overflow: 'hidden' }}>
+            <div
+              style={{
+                width: `${Math.round((bulkProgress.processed / Math.max(1, bulkProgress.total)) * 100)}%`,
+                height: '100%',
+                backgroundColor: '#0F62FE',
+                transition: 'width 0.3s ease'
+              }}
+            />
+          </div>
+
+          {bulkProgress.currentFile && (
+            <div style={{ fontSize: '12px', color: 'var(--cds-ink-muted)', marginTop: '6px' }}>
+              Processing: <strong>{bulkProgress.currentFile}</strong>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 2. Top Metric KPI Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px' }}>

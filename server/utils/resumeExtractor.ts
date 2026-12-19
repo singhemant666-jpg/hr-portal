@@ -3,6 +3,8 @@ import path from 'path';
 import mammoth from 'mammoth';
 import sharp from 'sharp';
 import { createWorker } from 'tesseract.js';
+const WordExtractor = require('word-extractor');
+const wordExtractor = new WordExtractor();
 
 // pdf-parse import handling for CJS/ESM compatibility
 let pdfParse: any = null;
@@ -30,8 +32,8 @@ export async function extractTextFromBuffer(
 
   if (ext === '.pdf') {
     return extractPdf(buffer);
-  } else if (ext === '.docx') {
-    return extractDocx(buffer);
+  } else if (ext === '.doc' || ext === '.docx') {
+    return extractWordDocument(buffer, ext);
   } else if (['.png', '.jpg', '.jpeg', '.webp', '.bmp'].includes(ext)) {
     return extractImageOcr(buffer);
   } else {
@@ -186,10 +188,37 @@ async function extractImageOcr(buffer: Buffer): Promise<ExtractedDocument> {
   }
 }
 
-async function extractDocx(buffer: Buffer): Promise<ExtractedDocument> {
+async function extractWordDocument(buffer: Buffer, ext: string): Promise<ExtractedDocument> {
+  // 1. Try mammoth first for .docx (ZIP/OOXML magic bytes 50 4B 03 04)
+  const isZip = buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b;
+  if (ext === '.docx' || isZip) {
+    try {
+      const result = await mammoth.extractRawText({ buffer });
+      const fullText = (result.value || '').replace(/\r\n/g, '\n').trim();
+      if (fullText.length > 20) {
+        return {
+          text: fullText,
+          pageCount: 1,
+          pages: [{ pageNumber: 1, text: fullText }],
+          fileType: 'docx'
+        };
+      }
+    } catch (err: any) {
+      console.warn('[ResumeExtractor] mammoth failed, trying word-extractor:', err?.message);
+    }
+  }
+
+  // 2. Use word-extractor for legacy binary .doc (OLE2) and fallback .docx
   try {
-    const result = await mammoth.extractRawText({ buffer });
-    const fullText = (result.value || '').trim();
+    const doc = await wordExtractor.extract(buffer);
+    const parts = [
+      doc.getHeaders({ includeFooters: false }) || '',
+      doc.getBody() || '',
+      doc.getFooters() || ''
+    ]
+      .map((s: string) => s.trim())
+      .filter(Boolean);
+    const fullText = parts.join('\n\n').replace(/\r\n/g, '\n').trim();
     return {
       text: fullText,
       pageCount: 1,
@@ -197,8 +226,8 @@ async function extractDocx(buffer: Buffer): Promise<ExtractedDocument> {
       fileType: 'docx'
     };
   } catch (err: any) {
-    console.error('[ResumeExtractor] DOCX parsing error:', err);
-    throw new Error(`Failed to extract text from DOCX: ${err?.message}`);
+    console.error('[ResumeExtractor] Word extraction error:', err?.message);
+    throw new Error(`Failed to extract text from Word document (${ext}): ${err?.message}`);
   }
 }
 
